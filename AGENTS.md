@@ -52,10 +52,9 @@ Optimize context consumption via progressive disclosure:
 - **Default Context (Loaded on start):** Read `AGENTS.md`, `.agent/TASK.md`, and `.agent/NOTES.md` (Active Contracts only).
 - **Architectural Decisions (`docs/adr/decisions.md`):** Canonical progressive disclosure diary; MUST load when creating new modules, researching historical trade-offs, or changing system boundaries. Prohibit separate `.agent/adr/` trees to prevent dual-source drift.
 - **Product & Architecture Spec (`docs/DESIGN_V2.md`):** Canonical V2 Python (`build123d`-style) architecture, `numpy` indexed framebuffer contracts, compositional `Asset`/`Layer`/`Plane` API, AST guard rules, Svelte `manifest.d.ts` export, and CLI surface.
-- **System Invariants (`.agent/INVARIANTS.md`):** Load when modifying rendering core, export pipelines, guard tests, or any UI/preview tooling (includes shared Invariant 7).
+- **System Invariants (`.agent/INVARIANTS.md`):** Load when modifying rendering core, export pipelines, or guard tests.
 - **Domain Skills (`.agent/skills/<name>/SKILL.md`):** Load only when the active task touches that skill's trigger.
 - **Hermetic Skills & Context Contract:** Procedural guidelines and skills must be self-contained within `.agent/skills/` or injected directly into the task dispatch prompt by the orchestrator. If a task references an external organizational skill not present in `.agent/skills/`, the agent must not wander the host filesystem; it should request the skill to be injected into the prompt or provisioned locally in `.agent/skills/`.
-- **Interface & UI Verification:** Read `.agent/INVARIANTS.md` (Invariant 7) and `.agent/skills/interface-testing/SKILL.md` on-demand exclusively for browser/preview verification tasks.
 - **Knowledge Base (`.agent/knowledge/`):** Load relevant atomic cards when diagnosing obscure platform errors, runtime gotchas, or adding known workarounds.
 
 ## 4. Mandatory Execution Protocol
@@ -72,8 +71,7 @@ Read `AGENTS.md`, `.agent/TASK.md`, and `.agent/NOTES.md` before editing any pro
 - **Plan-First Workflow (Tracked Roadmap Tasks):**
   Required for substantive architectural, feature, multi-file, or contract changes:
   - **Plan approval:** Present an action plan detailing affected files and tests, await explicit user approval, then execute the active task's `- [ ]` checklist in `.agent/TASK.md`.
-  - **Tier 1 — Interactive (Default):** Lean `.agent/TASK.md` checklist (`- [ ]` atomic subtasks) validated by the canonical validation commands in Section 8. No `Status` state machine, `Type:`, `Read:`, `Paths:`, `[BATCH: Bx]`, or spec-anchor ceremony.
-  - **Tier 2 — Autonomous (`dev-harness` / Parallel Worktrees):** Strict micro-contracts (`files_read`, `files_edit`, `verify`) live inside `.harness/queue/<id>.{md,yaml}` or `harness:ready` GitHub Issues consumed by `dev-harness`, never in `.agent/TASK.md`. Lifecycle hooks in `.agent/hooks/` (`post-worktree-create`, `pre-verify`, `post-worktree-teardown`) apply to both tiers.
+  - **Tier 1 — Interactive (Default):** Lean `.agent/TASK.md` checklist (`- [ ]` atomic subtasks) validated by the canonical validation commands in Section 8.
 
 ### Step 3: Falsifiable Definition of Done (DoD)
 A task MUST NOT be marked complete until all checks pass:
@@ -82,7 +80,6 @@ A task MUST NOT be marked complete until all checks pass:
 - [ ] Automated Tests: `uv run pytest` exits with code 0 (hermetic unit + guard suite with `--disable-socket`).
 - [ ] Git Cleanliness: `git diff --check` exits with code 0.
 - [ ] Visual Verification (when asset modules or renderers change): Render `.contact.png` (and `.gif` when `frames > 1`), inspect visually for 1x readability, silhouette, palette compliance, and anchor alignment; do not commit generated `.pixelforge/` scratch artifacts.
-- [ ] Interface & UI Verification (if UI affected): Pass the adaptive protocol in `.agent/skills/interface-testing/SKILL.md` and Invariant 7.
 - [ ] Documentation Perimeter: If CLI flags, `.env.example` variables, manifest schemas, or validation commands changed, synchronize `README.md` and `README.pt-br.md` (zero heading emojis, Mermaid diagrams, falsifiable metrics).
 - [ ] Knowledge Preservation: Document obscure platform/runtime gotchas or workarounds as an atomic card in `.agent/knowledge/` ONLY if describing an unexpected external tool/OS/runtime failure with reproducible symptoms. Local business logic, product features, and internal application rules MUST NOT be placed in knowledge cards.
 - [ ] Atomic Commit: Conventional Commits in Technical English (`feat(scope): ...`).
@@ -164,7 +161,6 @@ Read `.agent/skills/<name>/SKILL.md` when a task matches the skill domain.
 | `create-pixel-asset` | Authoring or iterating on world pixel art modules (`assets/**/*.asset.py` — interiors, exteriors, objects, items, characters, scenes) |
 | `create-pixel-ui` | Authoring UI kits (`new ui-kit`), 9-slice widgets, bitmap fonts, cursors, `*.ui.py` HUDs, and `--ui-css`/`--ui-svelte` exports |
 | `blind-critic` | Read-only unbiased multimodal visual review of compiled `.contact.png` / `.gif` / `.diff.png` artifacts |
-| `interface-testing` | Browser/preview verification tasks (combined with `.agent/INVARIANTS.md` Invariant 7) |
 
 ### Validation Commands
 Run before marking any task complete (configured in `[00.1]`):
