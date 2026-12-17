@@ -53,7 +53,7 @@ from pixelforge.core.palette_stub import (
     palette_stub_path,
     write_palette_stub,
 )
-from pixelforge.core.plane import GridMode, Plane, Point2D
+from pixelforge.core.plane import GridMode, IsoFace, Plane, Point2D
 from pixelforge.core.prng import hashf, mulberry32, xorshift32
 from pixelforge.core.semantics import derive_gameplay_semantics
 from pixelforge.core.surface import (
@@ -153,6 +153,7 @@ __all__ = [
     "HitboxRect",
     "IndexedSurface",
     "IsoAnchor",
+    "IsoFace",
     "IsoRampDirection",
     "Layer",
     "LayerClip",

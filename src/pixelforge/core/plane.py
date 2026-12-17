@@ -16,6 +16,7 @@ from pixelforge.core.surface_maps import (
     NORMAL_FRONT_DOWN,
     NORMAL_ISO_LEFT,
     NORMAL_ISO_RIGHT,
+    NORMAL_ISO_TOP,
     Normal3D,
     infer_plane_normal,
     normalize_normal,
@@ -24,6 +25,7 @@ from pixelforge.core.types import TRANSPARENT_INDEX, AnchorPoint
 
 Point2D = tuple[int | float, int | float]
 GridMode = Literal["cells", "lines"]
+IsoFace = Literal["top", "left", "right"]
 
 
 class AnchorEmitter(Protocol):
@@ -70,6 +72,74 @@ class Plane:
             if normal is not None
             else infer_plane_normal(self._u_vec, self._v_vec)
         )
+
+    @classmethod
+    def iso(
+        cls,
+        surface: IndexedSurface,
+        origin: Point2D,
+        *,
+        face: IsoFace = "top",
+        w: int | float = 16,
+        d: int | float | None = None,
+        h: int | float = 16,
+        emit_anchor: AnchorEmitter,
+    ) -> Self:
+        """Construct a 2:1 isometric `Plane` for `"top"`, `"left"`, or `"right"` faces."""
+        ox, oy = float(origin[0]), float(origin[1])
+        d_val = float(w if d is None else d)
+        w_val = float(w)
+        h_val = float(h)
+        if face == "top":
+            p1: Point2D = (ox + w_val, oy + w_val * 0.5)
+            p2: Point2D = (ox - d_val, oy + d_val * 0.5)
+            normal = NORMAL_ISO_TOP
+        elif face == "left":
+            p1 = (ox + w_val, oy + w_val * 0.5)
+            p2 = (ox, oy + h_val)
+            normal = NORMAL_ISO_LEFT
+        elif face == "right":
+            p1 = (ox + d_val, oy - d_val * 0.5)
+            p2 = (ox, oy + h_val)
+            normal = NORMAL_ISO_RIGHT
+        else:
+            msg = f"Unsupported iso face: {face!r}"
+            raise ValueError(msg)
+        return cls(surface, (ox, oy), p1, p2, emit_anchor, normal=normal)
+
+    def subplane(self, u: float, v: float, w: float, h: float) -> Plane:
+        """Return a child `Plane` spanning normalized `(u, v, w, h)` of this plane."""
+        np0 = (
+            self._p0[0] + u * self._u_vec[0] + v * self._v_vec[0],
+            self._p0[1] + u * self._u_vec[1] + v * self._v_vec[1],
+        )
+        np1 = (np0[0] + w * self._u_vec[0], np0[1] + w * self._u_vec[1])
+        np2 = (np0[0] + h * self._v_vec[0], np0[1] + h * self._v_vec[1])
+        return Plane(self._surface, np0, np1, np2, self._emit_anchor, normal=self._normal)
+
+    def offset(self, du: float = 0.0, dv: float = 0.0, dz: int | float = 0) -> Plane:
+        """Return a translated `Plane` shifted by `(du, dv)` and raised by `dz` screen pixels."""
+        np0 = (
+            self._p0[0] + du * self._u_vec[0] + dv * self._v_vec[0],
+            self._p0[1] + du * self._u_vec[1] + dv * self._v_vec[1] - float(dz),
+        )
+        np1 = (np0[0] + self._u_vec[0], np0[1] + self._u_vec[1])
+        np2 = (np0[0] + self._v_vec[0], np0[1] + self._v_vec[1])
+        return Plane(self._surface, np0, np1, np2, self._emit_anchor, normal=self._normal)
+
+    def mirror_u(self) -> Plane:
+        """Return a `Plane` with its `u` axis reversed (`u' = 1 - u`)."""
+        np0 = (self._p0[0] + self._u_vec[0], self._p0[1] + self._u_vec[1])
+        np1 = self._p0
+        np2 = (np0[0] + self._v_vec[0], np0[1] + self._v_vec[1])
+        return Plane(self._surface, np0, np1, np2, self._emit_anchor, normal=self._normal)
+
+    def mirror_v(self) -> Plane:
+        """Return a `Plane` with its `v` axis reversed (`v' = 1 - v`)."""
+        np0 = (self._p0[0] + self._v_vec[0], self._p0[1] + self._v_vec[1])
+        np1 = (np0[0] + self._u_vec[0], np0[1] + self._u_vec[1])
+        np2 = self._p0
+        return Plane(self._surface, np0, np1, np2, self._emit_anchor, normal=self._normal)
 
     def __enter__(self) -> Self:
         return self

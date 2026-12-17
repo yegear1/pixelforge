@@ -18,7 +18,7 @@ from pixelforge.core.iso import (
     iso_ramp,
     iso_tile,
 )
-from pixelforge.core.plane import Plane, Point2D
+from pixelforge.core.plane import IsoFace, Plane, Point2D
 from pixelforge.core.surface import (
     DitherMask,
     DitherPattern,
@@ -105,6 +105,26 @@ class DrawingMixin:
     ) -> Plane:
         """Open a normalized `(u, v)` affine `Plane` context onto the active surface."""
         return self._make_plane(p0, p1, p2, normal=normal)
+
+    def iso_plane(
+        self,
+        origin: Point2D,
+        *,
+        face: IsoFace = "top",
+        w: int | float = 16,
+        d: int | float | None = None,
+        h: int | float = 16,
+    ) -> Plane:
+        """Open a native 2:1 isometric `Plane` for `"top"`, `"left"`, or `"right"` faces."""
+        return Plane.iso(
+            self.surface,
+            origin,
+            face=face,
+            w=w,
+            d=d,
+            h=h,
+            emit_anchor=self._emit_anchor,
+        )
 
     def put(self, x: int | float, y: int | float, color: int) -> None:
         """Write a single integer-grid pixel (1px surgical escape hatch)."""

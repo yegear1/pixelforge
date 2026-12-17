@@ -102,3 +102,74 @@ def test_plane_angled_extrude_y_grid_line_quad_and_dither() -> None:
     assert line_surf.get(2, 8) == 5
     assert line_surf.get(14, 14) == 8
     assert line_surf.get(5, 5) == 9
+
+
+def test_iso_plane_subplane_offset_and_mirror() -> None:
+    """Verify `Plane.iso`, `subplane`, `offset`, `mirror_u`, `mirror_v`, and `a.iso_plane`."""
+    import pytest
+
+    from pixelforge.core.builder import Asset
+    from pixelforge.core.types import AssetSpec
+    from pixelforge.presets import load_preset_style
+
+    surf = IndexedSurface(48, 48, track_maps=True)
+    recorded: list[AnchorPoint] = []
+
+    def emit(
+        name: str,
+        x: int,
+        y: int,
+        *,
+        kind: str | None = None,
+        dir: tuple[int, int] | None = None,
+    ) -> AnchorPoint:
+        pt = AnchorPoint(name=name, x=x, y=y, kind=kind, dir=dir)
+        recorded.append(pt)
+        return pt
+
+    with pytest.raises(ValueError, match="Unsupported iso face"):
+        Plane.iso(surf, (24, 8), face="back", emit_anchor=emit)  # type: ignore[arg-type]
+
+    top = Plane.iso(surf, (24, 8), face="top", w=12, d=10, emit_anchor=emit)
+    assert top.project(0.0, 0.0) == (24, 8)
+    assert top.project(1.0, 0.0) == (36, 14)
+    assert top.project(0.0, 1.0) == (14, 13)
+    assert top.project(1.0, 1.0) == (26, 19)
+
+    left = Plane.iso(surf, (14, 13), face="left", w=12, h=8, emit_anchor=emit)
+    assert left.project(1.0, 0.0) == (26, 19)
+    assert left.project(0.0, 1.0) == (14, 21)
+
+    right = Plane.iso(surf, (26, 19), face="right", d=10, h=8, emit_anchor=emit)
+    assert right.project(1.0, 0.0) == (36, 14)
+    assert right.project(0.0, 1.0) == (26, 27)
+
+    # subplane, offset, mirror_u, mirror_v
+    sub = top.subplane(0.25, 0.5, 0.5, 0.5)
+    assert sub.project(0.0, 0.0) == top.project(0.25, 0.5)
+    assert sub.project(1.0, 1.0) == top.project(0.75, 1.0)
+
+    raised = top.offset(du=0.5, dv=0.0, dz=4)
+    assert raised.project(0.0, 0.0) == (30, 7)
+
+    mu = top.mirror_u()
+    assert mu.project(0.0, 0.0) == top.project(1.0, 0.0)
+    assert mu.project(1.0, 0.0) == top.project(0.0, 0.0)
+
+    mv = top.mirror_v()
+    assert mv.project(0.0, 0.0) == top.project(0.0, 1.0)
+    assert mv.project(0.0, 1.0) == top.project(0.0, 0.0)
+
+    # Asset.iso_plane integration
+    style = load_preset_style("cozy-32")
+    spec = AssetSpec(
+        id="iso_probe",
+        style_id="cozy-32",
+        width=32,
+        height=32,
+        perspective="iso-2:1",
+    )
+    a = Asset(spec, style)
+    with a.iso_plane((16, 4), face="top", w=8, d=8) as tp:
+        tp.rect(0.0, 0.0, 1.0, 1.0, fill=a.pal["OAK_M"])
+    assert a.get(16, 8) == a.pal["OAK_M"]

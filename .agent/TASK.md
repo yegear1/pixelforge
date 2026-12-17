@@ -8,13 +8,17 @@
 
 ## Active Task
 
-_No active task queued. Track M (`[70.1]`–`[75.1]`) is complete._
+### `[77.1]` Native Isometric Planes & Subplanes (`iso_plane`, `subplane`, `offset`, `mirror_u/v`)
+- [ ] `src/pixelforge/core/plane.py` & `_drawing_mixin.py`: `Plane.iso(...)` / `a.iso_plane(origin, face="top"|"left"|"right", w=..., d=..., h=...)` with exact `2:1` vertex math and automatic `Normal3D` (`NORMAL_ISO_TOP`, `NORMAL_ISO_LEFT`, `NORMAL_ISO_RIGHT`); `plane.subplane(u, v, w, h)`; `plane.offset(du=0.0, dv=0.0, dz=0)`; `plane.mirror_u()` / `plane.mirror_v()`.
+- [ ] Tests: `tests/core/test_plane.py`, `tests/export/test_surface_maps.py`.
 
 ---
 
 ## Completed Tasks Log
 
 _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
+
+- `[76.1]` Compositional Layer Modes (`mode="add" | "subtract" | "intersect" | "under" | "private"`) & `mirror_y` (`50aaecb`)
 
 - `[75.1]` Pilot Showcase Assets & Visual Verification (`cozy_room_iso`, `cozy_hut_iso`, `cozy_train_iso`) (`087bb70`)
 
@@ -94,6 +98,13 @@ _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
 ---
 
 ## Backlog (Upcoming, in priority order)
+
+### Track N — `build123d` Compositional Geometry & Assembly Parity
+- [ ] `[78.1]` Declarative Alignment (`align`) & Spatial Distributors (`locations`, `grid_locations`, `polar_locations`)
+- [ ] `[79.1]` Region & Edge Selectors (`last_mask` / `Select.LAST` & directional `edge_filter` / `rim_light`)
+- [ ] `[80.1]` Morphology (`dilate` / `erode`) & Discrete 2D `sweep` Along Curves
+- [ ] `[81.1]` Chained Mounts (`prop.anchor`) & Typed `Joint` Validation (`kind`/`dir`) in `.scene.py`
+- [ ] `[82.1]` Sync `inspect api`, Documentation & Pilot Verification
 
 ### Track M — Cozy Isometric Dioramas, Curved Cutaways & Chibi Poses
 _All Track M items promoted or completed._

@@ -254,3 +254,42 @@ def test_surface_maps_mirror_y_and_subtract_clear() -> None:
     assert surf.get(1, 3) == TRANSPARENT_INDEX
     assert np.allclose(surf.maps.normals[3, 1], NORMAL_FLAT)
     assert float(surf.maps.height_data[3, 1]) == 0.0
+
+
+def test_iso_plane_automatic_normals_and_transforms() -> None:
+    """Verify `Plane.iso` emits exact 2:1 normals and preserves them across transforms."""
+    from pixelforge.core.plane import Plane
+    from pixelforge.core.surface import IndexedSurface
+    from pixelforge.core.surface_maps import NORMAL_ISO_LEFT, NORMAL_ISO_RIGHT, NORMAL_ISO_TOP
+    from pixelforge.core.types import AnchorPoint
+
+    surf = IndexedSurface(32, 32, track_maps=True)
+    assert surf.maps is not None
+
+    def emit(
+        name: str,
+        x: int,
+        y: int,
+        *,
+        kind: str | None = None,
+        dir: tuple[int, int] | None = None,
+    ) -> AnchorPoint:
+        return AnchorPoint(name=name, x=x, y=y, kind=kind, dir=dir)
+
+    with Plane.iso(surf, (16, 4), face="top", w=8, d=8, emit_anchor=emit) as top:
+        top.put(0.5, 0.5, 1)
+        with top.subplane(0.0, 0.0, 0.5, 0.5).offset(dz=2).mirror_u() as sub:
+            sub.put(0.5, 0.5, 2)
+    assert np.allclose(surf.maps.normals[8, 16], NORMAL_ISO_TOP)
+    sx, sy = top.subplane(0.0, 0.0, 0.5, 0.5).offset(dz=2).mirror_u().project(0.5, 0.5)
+    assert np.allclose(surf.maps.normals[sy, sx], NORMAL_ISO_TOP)
+
+    with Plane.iso(surf, (8, 8), face="left", w=8, h=8, emit_anchor=emit) as left:
+        left.put(0.5, 0.5, 3)
+    lx, ly = left.project(0.5, 0.5)
+    assert np.allclose(surf.maps.normals[ly, lx], NORMAL_ISO_LEFT)
+
+    with Plane.iso(surf, (16, 12), face="right", d=8, h=8, emit_anchor=emit) as right:
+        right.put(0.5, 0.5, 4)
+    rx, ry = right.project(0.5, 0.5)
+    assert np.allclose(surf.maps.normals[ry, rx], NORMAL_ISO_RIGHT)
