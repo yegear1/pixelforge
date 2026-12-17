@@ -250,6 +250,8 @@ def emit_reference_analysis(
             "simplified_ratio": analysis.simplified_ratio,
             "target_width": analysis.target_width,
             "target_height": analysis.target_height,
+            "resample_mode": analysis.resample_mode,
+            "dither_mode": analysis.dither_mode,
             "histogram": [
                 {
                     "token": entry.token,
@@ -292,7 +294,8 @@ def emit_reference_analysis(
         f"ephemeral=true style={analysis.style_id} "
         f"src={analysis.source_width}x{analysis.source_height} "
         f"ratio={analysis.aspect_ratio:.4f}({analysis.simplified_ratio}) "
-        f"sketch={analysis.target_width}x{analysis.target_height}{trim_part}"
+        f"sketch={analysis.target_width}x{analysis.target_height}"
+        f" resample={analysis.resample_mode} dither={analysis.dither_mode}{trim_part}"
     )
     if analysis.histogram:
         tokens_summary = " ".join(

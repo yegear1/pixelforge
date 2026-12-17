@@ -7,6 +7,7 @@ import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 
 from pixelforge import __version__
 from pixelforge.cli.candidate_cmd import (
@@ -61,7 +62,10 @@ from pixelforge.cli.settings import (
 from pixelforge.cli.ui_kit_cmd import emit_ui_kit_result, scaffold_new_ui_kit
 from pixelforge.cli.watch_cmd import watch_loop
 from pixelforge.core.prefabs.ui import UI_THEME_NAMES
+from pixelforge.core.types import AssetKind
 from pixelforge.export.analyze_ref import (
+    DitherMode,
+    ResampleMode,
     analyze_reference_image,
     emit_spr_snippet,
     parse_sketch_size,
@@ -313,6 +317,10 @@ def _cmd_analyze_ref(args: argparse.Namespace, settings: PixelforgeSettings) -> 
             size=size,
             trim=bool(args.trim),
             include_emissive=bool(args.include_emissive),
+            resample=cast(ResampleMode, str(args.resample)),
+            dither=cast(DitherMode, str(args.dither)),
+            dither_strength=args.dither_strength,
+            smooth=bool(args.smooth),
         )
     except (OSError, ValueError) as exc:
         _err(f"failed to analyze reference image {image_path}: {exc}")
@@ -330,6 +338,7 @@ def _cmd_analyze_ref(args: argparse.Namespace, settings: PixelforgeSettings) -> 
             styles[style_id],
             asset_id=asset_id,
             emit_spr=bool(args.emit_spr),
+            kind=cast(AssetKind, str(args.kind)),
         )
         if args.out is not None:
             raw_out = Path(str(args.out))
@@ -960,9 +969,38 @@ def build_parser() -> argparse.ArgumentParser:
         help="Allow emissive-flagged palette tokens during quantization (excluded by default)",
     )
     analyze_p.add_argument(
+        "--resample",
+        choices=("auto", "pixel-snap", "lanczos"),
+        default="auto",
+        help="Resampling strategy: auto (detect pixel grid), pixel-snap (cell centers), or lanczos",
+    )
+    analyze_p.add_argument(
+        "--dither",
+        choices=("none", "bayer4", "floyd-steinberg"),
+        default="none",
+        help="Optional dithering mode during OKLab quantization (default: none)",
+    )
+    analyze_p.add_argument(
+        "--dither-strength",
+        type=float,
+        default=None,
+        help="Optional dithering strength in [0.0, 1.0] (default: mode-specific)",
+    )
+    analyze_p.add_argument(
+        "--smooth",
+        action="store_true",
+        help="Apply edge-preserving bilateral smoothing after resampling",
+    )
+    analyze_p.add_argument(
         "--scaffold",
         action="store_true",
         help="Generate an initial Layer/Plane/StylePack-tokenized .asset.py skeleton",
+    )
+    analyze_p.add_argument(
+        "--kind",
+        choices=("sprite", "illustration"),
+        default="sprite",
+        help="AssetSpec kind when --scaffold is set (default: sprite)",
     )
     analyze_p.add_argument(
         "--id", default=None, help="Asset ID for --scaffold (default: image stem)"

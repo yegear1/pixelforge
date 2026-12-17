@@ -98,7 +98,7 @@ pixelforge compose <parent_id> --mount <prop_id>@<anchor>[:<prop_anchor>] [--sta
 pixelforge compose <ui_id_or_path> --hud [--viewport 320x200] [--backdrop <scene_id>] [--variant <name>] [--strict-bounds] [--scale 1] [--out PATH] [--sheet] [--format llm|json|human] [--root .]
 pixelforge diff <asset_id> [--base HEAD] [--out .pixelforge/diffs] [--scale 1] [--variant <name>] [--summary-md <path>] [--format llm|json|human] [--root .]
 pixelforge probe <asset_id> [--region x,y,w,h] [--state <name>] [--frame 0] [--layers] [--format llm|json|human] [--root .]
-pixelforge analyze-ref <image_path> [--style <id>] [--size 32x32] [--trim] [--emit-spr] [--include-emissive] [--scaffold [--id ASSET_ID] [--out PATH] [--force]] [--format llm|json|human] [--root .]
+pixelforge analyze-ref <image_path> [--style <id>] [--size 32x32] [--trim] [--resample auto|pixel-snap|lanczos] [--dither none|bayer4|floyd-steinberg] [--dither-strength F] [--smooth] [--emit-spr] [--include-emissive] [--scaffold [--kind sprite|illustration] [--id ASSET_ID] [--out PATH] [--force]] [--format llm|json|human] [--root .]
 pixelforge critic [asset_id] [--base HEAD] [--threshold 70] [--variant <name>] [--category character|iso_prop|scene|ui_tilemap|ui_hud] [--tier fast|dev] [--model <name>] [--summary-md <path>] [--format llm|json|human] [--root .]
 
 # Exploração multi-candidato em assets/_candidates/

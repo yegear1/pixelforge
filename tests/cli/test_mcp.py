@@ -139,14 +139,18 @@ def test_mcp_analyze_ref_and_critic_asset(tmp_path: Path, monkeypatch: pytest.Mo
             "width": 8,
             "height": 8,
             "trim": True,
+            "resample": "pixel-snap",
+            "dither": "none",
             "emit_spr": True,
             "scaffold": True,
+            "kind": "illustration",
             "asset_id": "red_box",
         },
     )
     assert not ref_res.is_error
     assert isinstance(ref_res.content[0], TextContent)
     assert "red_box" in ref_res.content[0].text
+    assert 'kind="illustration"' in ref_res.content[0].text
     assert "SPEC = AssetSpec" in ref_res.content[0].text
     assert "a.spr(grid, 0, 0, color_map)" in ref_res.content[0].text
     assert not (tmp_path / "assets" / "red_box.asset.py").exists()

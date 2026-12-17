@@ -95,8 +95,10 @@ def test_parse_sketch_size_validation() -> None:
     """Verify `WxH` parsing and bounds enforcement."""
     assert parse_sketch_size("64x32") == (64, 32)
     assert parse_sketch_size(" 16X16 ") == (16, 16)
+    assert parse_sketch_size("256x192") == (256, 192)
+    assert parse_sketch_size("320x240") == (320, 240)
 
-    for bad in ("64", "axb", "0x16", "129x32", "32x0"):
+    for bad in ("64", "axb", "0x16", "513x32", "32x0"):
         with pytest.raises(ValueError):
             parse_sketch_size(bad)
 
@@ -336,3 +338,161 @@ def test_analyze_ref_emit_spr_and_cli_flags(
     snippet = emit_spr_snippet(analysis)
     assert "grid = (" in snippet
     assert "a.spr(grid, 0, 0, color_map)" in snippet
+
+
+def test_analyze_ref_auto_pixel_snap_and_lanczos_detection() -> None:
+    """Auto-detect upscaled pixel grids even at fractional ratios while falling back to Lanczos."""
+    style = _sample_style()
+    # 16x12 checkerboard scaled to 100x75 (6.25x fractional block size) with 1px blended borders.
+    grid = np.zeros((12, 16, 4), dtype=np.uint8)
+    for y in range(12):
+        for x in range(16):
+            grid[y, x] = (220, 38, 38, 255) if (x + y) % 2 == 0 else (13, 17, 23, 255)
+    upscaled = np.asarray(
+        Image.fromarray(grid, mode="RGBA").resize((100, 75), Image.Resampling.NEAREST),
+        dtype=np.uint8,
+    ).copy()
+    # Simulate JPEG/antialiasing bleed right on a boundary column without touching cell centers.
+    upscaled[:, 6, :3] = (116, 27, 20)
+
+    snapped = analyze_reference_image(
+        _make_png_bytes(upscaled), style, size=(16, 12), resample="auto"
+    )
+    assert snapped.resample_mode == "pixel-snap"
+    assert len(snapped.histogram) == 2
+    assert snapped.ascii_sketch[0][0] != snapped.ascii_sketch[0][1]
+    assert snapped.ascii_sketch[0][0] == snapped.ascii_sketch[1][1]
+
+    # Smooth continuous gradient -> auto selects Lanczos.
+    grad = np.zeros((90, 120, 4), dtype=np.uint8)
+    xs = np.linspace(13, 220, 120, dtype=np.uint8)
+    grad[:, :, 0] = xs[None, :]
+    grad[:, :, 1] = 28
+    grad[:, :, 2] = 28
+    grad[:, :, 3] = 255
+    smooth_ref = analyze_reference_image(
+        _make_png_bytes(grad), style, size=(16, 12), resample="auto"
+    )
+    assert smooth_ref.resample_mode == "lanczos"
+
+
+def test_analyze_ref_dither_modes_smooth_and_validation() -> None:
+    """Verify deterministic Bayer4, Floyd-Steinberg, smooth prefilter, and bounds checks."""
+    style = _sample_style()
+    grad = np.zeros((48, 64, 4), dtype=np.uint8)
+    xs = np.linspace(13, 220, 64, dtype=np.uint8)
+    grad[:, :, 0] = xs[None, :]
+    grad[:, :, 1] = 28
+    grad[:, :, 2] = 28
+    grad[:, :, 3] = 255
+    png_bytes = _make_png_bytes(grad).getvalue()
+
+    bayer_a = analyze_reference_image(
+        io.BytesIO(png_bytes),
+        style,
+        size=(16, 12),
+        resample="lanczos",
+        dither="bayer4",
+        dither_strength=0.4,
+        smooth=True,
+    )
+    bayer_b = analyze_reference_image(
+        io.BytesIO(png_bytes),
+        style,
+        size=(16, 12),
+        resample="lanczos",
+        dither="bayer4",
+        dither_strength=0.4,
+        smooth=True,
+    )
+    assert bayer_a.dither_mode == "bayer4"
+    assert bayer_a.ascii_sketch == bayer_b.ascii_sketch
+
+    fs_a = analyze_reference_image(
+        io.BytesIO(png_bytes),
+        style,
+        size=(16, 12),
+        resample="lanczos",
+        dither="floyd-steinberg",
+        dither_strength=0.45,
+    )
+    fs_b = analyze_reference_image(
+        io.BytesIO(png_bytes),
+        style,
+        size=(16, 12),
+        resample="lanczos",
+        dither="floyd-steinberg",
+        dither_strength=0.45,
+    )
+    assert fs_a.dither_mode == "floyd-steinberg"
+    assert fs_a.ascii_sketch == fs_b.ascii_sketch
+
+    with pytest.raises(ValueError):
+        analyze_reference_image(io.BytesIO(png_bytes), style, dither="bayer4", dither_strength=1.5)
+
+
+def test_cli_analyze_ref_illustration_256x192_passes_strict_check(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify full-bleed 256x192 scaffold with `--kind illustration` passes strict checks."""
+    assert main(["init", "--root", str(tmp_path)]) == 0
+    capsys.readouterr()
+
+    ref_path = tmp_path / "concert_scene.png"
+    rgba = np.zeros((384, 512, 4), dtype=np.uint8)
+    rgba[:, :, :3] = (30, 35, 48)
+    rgba[40:320, 80:430, :3] = (180, 90, 70)
+    rgba[:, :, 3] = 255
+    Image.fromarray(rgba, mode="RGBA").save(ref_path)
+
+    rc = main(
+        [
+            "analyze-ref",
+            str(ref_path),
+            "--size",
+            "256x192",
+            "--resample",
+            "pixel-snap",
+            "--dither",
+            "none",
+            "--emit-spr",
+            "--scaffold",
+            "--kind",
+            "illustration",
+            "--id",
+            "concert_panel",
+            "--out",
+            str(tmp_path / "assets"),
+            "--format",
+            "json",
+            "--root",
+            str(tmp_path),
+        ]
+    )
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["target_width"] == 256
+    assert payload["target_height"] == 192
+    assert payload["resample_mode"] == "pixel-snap"
+    assert 'kind="illustration"' in payload["scaffold_source"]
+
+    assert (
+        main(
+            [
+                "check",
+                "concert_panel",
+                "--strict-craft",
+                "--strict-orphans",
+                "--format",
+                "json",
+                "--root",
+                str(tmp_path),
+            ]
+        )
+        == 0
+    )
+    check_payload = json.loads(capsys.readouterr().out)
+    assert check_payload["passed"] is True
+    assert check_payload["errors"] == 0
+    assert check_payload["warnings"] == 0
