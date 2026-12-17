@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from contextlib import nullcontext
 from types import TracebackType
 from typing import Literal, Protocol, Self
@@ -455,3 +456,54 @@ class Plane:
         """Register an `AnchorPoint` projected from normalized `(u, v)` coordinates."""
         px, py = self.project(u, v)
         return self._emit_anchor(name, px, py, kind=kind, dir=dir)
+
+    def locations(self, *pts: tuple[float, float]) -> tuple[tuple[float, float], ...]:
+        """Return deterministic normalized `(u, v)` coordinates from explicit points."""
+        return tuple((float(pt[0]), float(pt[1])) for pt in pts)
+
+    def grid_locations(
+        self,
+        u: float,
+        v: float,
+        w: float,
+        h: float,
+        *,
+        cols: int,
+        rows: int,
+        center: bool = True,
+    ) -> tuple[tuple[float, float], ...]:
+        """Return deterministic `(u, v)` grid sample points inside `(u, v, w, h)`."""
+        if cols <= 0 or rows <= 0:
+            return ()
+        pts: list[tuple[float, float]] = []
+        for r in range(rows):
+            rv = v + ((r + 0.5) if center else float(r)) * h / rows
+            for c in range(cols):
+                cu = u + ((c + 0.5) if center else float(c)) * w / cols
+                pts.append((cu, rv))
+        return tuple(pts)
+
+    def polar_locations(
+        self,
+        cu: float,
+        cv: float,
+        radius: float,
+        count: int,
+        *,
+        start_deg: float = 0.0,
+        end_deg: float = 360.0,
+        ry: float | None = None,
+        endpoint: bool = False,
+    ) -> tuple[tuple[float, float], ...]:
+        """Return deterministic `(u, v)` points along a circle or ellipse in plane space."""
+        if count <= 0:
+            return ()
+        rx_val = float(radius)
+        ry_val = float(ry) if ry is not None else rx_val
+        denom = max(1, count - 1) if endpoint else count
+        pts: list[tuple[float, float]] = []
+        for i in range(count):
+            deg = start_deg + (end_deg - start_deg) * (i / denom)
+            rad = math.radians(deg)
+            pts.append((cu + rx_val * math.cos(rad), cv + ry_val * math.sin(rad)))
+        return tuple(pts)

@@ -8,15 +8,18 @@
 
 ## Active Task
 
-### `[77.1]` Native Isometric Planes & Subplanes (`iso_plane`, `subplane`, `offset`, `mirror_u/v`)
-- [ ] `src/pixelforge/core/plane.py` & `_drawing_mixin.py`: `Plane.iso(...)` / `a.iso_plane(origin, face="top"|"left"|"right", w=..., d=..., h=...)` with exact `2:1` vertex math and automatic `Normal3D` (`NORMAL_ISO_TOP`, `NORMAL_ISO_LEFT`, `NORMAL_ISO_RIGHT`); `plane.subplane(u, v, w, h)`; `plane.offset(du=0.0, dv=0.0, dz=0)`; `plane.mirror_u()` / `plane.mirror_v()`.
-- [ ] Tests: `tests/core/test_plane.py`, `tests/export/test_surface_maps.py`.
+### `[78.1]` Declarative Alignment (`align`) & Spatial Distributors (`locations`, `grid_locations`, `polar_locations`)
+- [ ] `src/pixelforge/core/types.py` & `_drawing_mixin.py`: `AlignMode` (`"min" | "center" | "max"`) on `rect`, `rounded_rect`, `bevel_rect`, `spr`, `text` (preserving current defaults when omitted).
+- [ ] `src/pixelforge/core/builder.py` & `plane.py`: deterministic `locations(*pts)`, `grid_locations(...)`, and `polar_locations(..., ry=...)` (with optional `ry=radius // 2` for `iso-2:1`).
+- [ ] Tests: `tests/core/test_builder.py`, `tests/core/test_plane.py`, `tests/core/test_surface.py`.
 
 ---
 
 ## Completed Tasks Log
 
 _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
+
+- `[77.1]` Native Isometric Planes & Subplanes (`iso_plane`, `subplane`, `offset`, `mirror_u/v`) (`af40148`)
 
 - `[76.1]` Compositional Layer Modes (`mode="add" | "subtract" | "intersect" | "under" | "private"`) & `mirror_y` (`50aaecb`)
 
@@ -100,7 +103,6 @@ _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
 ## Backlog (Upcoming, in priority order)
 
 ### Track N — `build123d` Compositional Geometry & Assembly Parity
-- [ ] `[78.1]` Declarative Alignment (`align`) & Spatial Distributors (`locations`, `grid_locations`, `polar_locations`)
 - [ ] `[79.1]` Region & Edge Selectors (`last_mask` / `Select.LAST` & directional `edge_filter` / `rim_light`)
 - [ ] `[80.1]` Morphology (`dilate` / `erode`) & Discrete 2D `sweep` Along Curves
 - [ ] `[81.1]` Chained Mounts (`prop.anchor`) & Typed `Joint` Validation (`kind`/`dir`) in `.scene.py`

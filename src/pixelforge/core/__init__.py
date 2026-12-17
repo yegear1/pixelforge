@@ -93,6 +93,8 @@ from pixelforge.core.tilemap import (
 from pixelforge.core.types import (
     MAX_PALETTE_INDEX,
     TRANSPARENT_INDEX,
+    AlignMode,
+    AlignSpec,
     AnchorPoint,
     AssetSpec,
     AutotileMode,
@@ -135,6 +137,8 @@ __all__ = [
     "PTBR_DIACRITICS_CHARSET",
     "PTBR_HUD_CHARSET",
     "TRANSPARENT_INDEX",
+    "AlignMode",
+    "AlignSpec",
     "AnchorAlign",
     "AnchorPoint",
     "Asset",

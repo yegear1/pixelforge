@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Literal
 
 import numpy as np
 
-from pixelforge.core.font import draw_indexed_text
+from pixelforge.core.font import draw_indexed_text, measure_bitmap_text
 from pixelforge.core.iso import (
     IsoAnchor,
     IsoRampDirection,
@@ -29,6 +30,7 @@ from pixelforge.core.surface import (
 from pixelforge.core.surface_maps import Normal3D
 from pixelforge.core.types import (
     TRANSPARENT_INDEX,
+    AlignSpec,
     AnchorPoint,
     BitmapFontPreset,
     HitboxRect,
@@ -38,6 +40,35 @@ from pixelforge.core.types import (
 ScatterMask = Literal["all", "opaque", "transparent"]
 SelOutSpec = int | tuple[int, int] | tuple[int, int, int]
 AnchorAlign = Literal["center", "bottom-center", "top-left"]
+
+
+def _resolve_aligned_origin(
+    x: int | float,
+    y: int | float,
+    w: int | float,
+    h: int | float,
+    align: AlignSpec | None,
+) -> tuple[float, float]:
+    if align is None:
+        return (float(x), float(y))
+    ax, ay = (align, align) if isinstance(align, str) else align
+    ox = float(x)
+    oy = float(y)
+    if ax == "center":
+        ox -= float(w) * 0.5
+    elif ax == "max":
+        ox -= float(w)
+    elif ax != "min":
+        msg = f"Unsupported align mode: {ax!r}"
+        raise ValueError(msg)
+    if ay == "center":
+        oy -= float(h) * 0.5
+    elif ay == "max":
+        oy -= float(h)
+    elif ay != "min":
+        msg = f"Unsupported align mode: {ay!r}"
+        raise ValueError(msg)
+    return (ox, oy)
 
 
 class DrawingMixin:
@@ -151,9 +182,11 @@ class DrawingMixin:
         color: int,
         *,
         fill: bool = True,
+        align: AlignSpec | None = None,
     ) -> None:
         """Draw an axis-aligned rectangle onto the active surface."""
-        self.surface.rect(x, y, w, h, color, fill=fill)
+        ox, oy = _resolve_aligned_origin(x, y, w, h, align)
+        self.surface.rect(ox, oy, w, h, color, fill=fill)
 
     def rounded_rect(
         self,
@@ -165,9 +198,11 @@ class DrawingMixin:
         color: int,
         *,
         fill: bool = True,
+        align: AlignSpec | None = None,
     ) -> None:
         """Draw a pixel-crisp rounded rectangle onto the active surface."""
-        self.surface.rounded_rect(x, y, w, h, radius, color, fill=fill)
+        ox, oy = _resolve_aligned_origin(x, y, w, h, align)
+        self.surface.rounded_rect(ox, oy, w, h, radius, color, fill=fill)
 
     def line(
         self,
@@ -302,9 +337,76 @@ class DrawingMixin:
         x: int | float,
         y: int | float,
         color_map: Mapping[str, int],
+        *,
+        align: AlignSpec | None = None,
     ) -> None:
         """Stamp an ASCII sprite grid onto the active surface."""
-        self.surface.spr(grid, x, y, color_map)
+        if align is not None:
+            sh = len(grid)
+            sw = max((len(row) for row in grid), default=0)
+            ox, oy = _resolve_aligned_origin(x, y, sw, sh, align)
+        else:
+            ox, oy = float(x), float(y)
+        self.surface.spr(grid, ox, oy, color_map)
+
+    def locations(self, *pts: Point2D) -> tuple[tuple[int, int], ...]:
+        """Return deterministic integer `(x, y)` coordinates from explicit points."""
+        return tuple((round(pt[0]), round(pt[1])) for pt in pts)
+
+    def grid_locations(
+        self,
+        x: int | float,
+        y: int | float,
+        w: int | float,
+        h: int | float,
+        *,
+        cols: int,
+        rows: int,
+        center: bool = True,
+    ) -> tuple[tuple[int, int], ...]:
+        """Return deterministic `(x, y)` grid sample points inside `(x, y, w, h)`."""
+        if cols <= 0 or rows <= 0:
+            return ()
+        fx = float(x)
+        fy = float(y)
+        fw = float(w)
+        fh = float(h)
+        pts: list[tuple[int, int]] = []
+        for r in range(rows):
+            ry_off = (r + 0.5) if center else float(r)
+            py = round(fy + ry_off * fh / rows)
+            for c in range(cols):
+                cx_off = (c + 0.5) if center else float(c)
+                px = round(fx + cx_off * fw / cols)
+                pts.append((px, py))
+        return tuple(pts)
+
+    def polar_locations(
+        self,
+        cx: int | float,
+        cy: int | float,
+        radius: int | float,
+        count: int,
+        *,
+        start_deg: float = 0.0,
+        end_deg: float = 360.0,
+        ry: int | float | None = None,
+        endpoint: bool = False,
+    ) -> tuple[tuple[int, int], ...]:
+        """Return deterministic `(x, y)` points along a circle or `2:1` iso ellipse."""
+        if count <= 0:
+            return ()
+        rx_val = float(radius)
+        ry_val = float(ry) if ry is not None else rx_val
+        denom = max(1, count - 1) if endpoint else count
+        pts: list[tuple[int, int]] = []
+        for i in range(count):
+            deg = start_deg + (end_deg - start_deg) * (i / denom)
+            rad = math.radians(deg)
+            px = round(float(cx) + rx_val * math.cos(rad))
+            py = round(float(cy) + ry_val * math.sin(rad))
+            pts.append((px, py))
+        return tuple(pts)
 
     def mirror_x(self, source: MirrorSource = "left") -> None:
         """Mirror one horizontal half of the active surface onto the other."""
@@ -372,13 +474,15 @@ class DrawingMixin:
         lighting_angle: LightingAngle | None = None,
         recessed: bool = False,
         outline: int | None = None,
+        align: AlignSpec | None = None,
     ) -> None:
         """Draw a filled rectangle with directional bevel highlights and shadows from `ramp`."""
         resolved_ramp = self._resolve_pal_ramp(ramp)
         angle = self._default_lighting_angle() if lighting_angle is None else lighting_angle
+        ox, oy = _resolve_aligned_origin(x, y, w, h, align)
         self.surface.bevel_rect(
-            x,
-            y,
+            ox,
+            oy,
             w,
             h,
             resolved_ramp,
@@ -428,13 +532,27 @@ class DrawingMixin:
         line_height: int | None = None,
         proportional: bool = False,
         tabular_digits: bool = True,
+        align: AlignSpec | None = None,
     ) -> None:
         """Render crisp 1x bitmap text onto the active surface using palette indices."""
+        if align is not None:
+            mw, mh = measure_bitmap_text(
+                text,
+                font=font,
+                scale=scale,
+                letter_spacing=letter_spacing,
+                line_height=line_height,
+                proportional=proportional,
+                tabular_digits=tabular_digits,
+            )
+            ox, oy = _resolve_aligned_origin(x, y, mw, mh, align)
+        else:
+            ox, oy = float(x), float(y)
         draw_indexed_text(
             self.surface,
             text,
-            round(x),
-            round(y),
+            round(ox),
+            round(oy),
             color,
             font=font,
             scale=scale,

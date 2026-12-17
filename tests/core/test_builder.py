@@ -407,3 +407,57 @@ def test_layer_modes_and_mirror_y() -> None:
     a.put(15, 0, 6)
     a.mirror_y("top")
     assert a.get(15, 15) == 6
+
+
+def test_declarative_align_and_spatial_distributors() -> None:
+    """Verify `align` on primitives and `locations`, `grid_locations`, `polar_locations`."""
+    style = _make_test_style()
+    spec = AssetSpec(
+        id="align_dist_test",
+        style_id="test-homelab",
+        width=32,
+        height=32,
+        perspective="iso-2:1",
+        states=("idle",),
+    )
+    a = Asset(spec, style)
+
+    # align="center" and ("max", "min") on rect, rounded_rect, bevel_rect, spr, text
+    a.rect(16, 16, 4, 4, 1, align="center")
+    assert a.get(14, 14) == 1
+    assert a.get(17, 17) == 1
+    assert a.get(13, 14) == TRANSPARENT_INDEX
+
+    a.rounded_rect(10, 10, 4, 4, 1, 2, align="max")
+    assert a.get(6, 7) == 2
+    assert a.get(10, 10) == TRANSPARENT_INDEX
+
+    a.bevel_rect(20, 4, 4, 4, (1, 2, 3), align=("center", "min"))
+    assert a.get(18, 4) == 3  # highlight at top-left of (18, 4)
+
+    a.spr(["##", "##"], 28, 28, {"#": 4}, align="max")
+    assert a.get(26, 26) == 4
+    assert a.get(28, 28) == TRANSPARENT_INDEX
+
+    a.text("A", 16, 28, 5, align=("center", "max"))
+    assert np.count_nonzero(a.root_surface.data == 5) > 0
+
+    with pytest.raises(ValueError, match="Unsupported align mode"):
+        a.rect(0, 0, 2, 2, 1, align="middle")  # type: ignore[arg-type]
+
+    # Spatial distributors
+    assert a.locations((1.4, 2.6), (5, 6)) == ((1, 3), (5, 6))
+    assert a.grid_locations(0, 0, 10, 10, cols=2, rows=2) == (
+        (2, 2),
+        (8, 2),
+        (2, 8),
+        (8, 8),
+    )
+    assert a.grid_locations(0, 0, 10, 10, cols=2, rows=2, center=False) == (
+        (0, 0),
+        (5, 0),
+        (0, 5),
+        (5, 5),
+    )
+    iso_pts = a.polar_locations(16, 16, 8, 4, ry=4)
+    assert iso_pts == ((24, 16), (16, 20), (8, 16), (16, 12))

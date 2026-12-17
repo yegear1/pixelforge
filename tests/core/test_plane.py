@@ -173,3 +173,31 @@ def test_iso_plane_subplane_offset_and_mirror() -> None:
     with a.iso_plane((16, 4), face="top", w=8, d=8) as tp:
         tp.rect(0.0, 0.0, 1.0, 1.0, fill=a.pal["OAK_M"])
     assert a.get(16, 8) == a.pal["OAK_M"]
+
+
+def test_plane_spatial_distributors() -> None:
+    """Verify `locations`, `grid_locations`, and `polar_locations` on `Plane`."""
+    surf = IndexedSurface(32, 32)
+
+    def emit(
+        name: str,
+        x: int,
+        y: int,
+        *,
+        kind: str | None = None,
+        dir: tuple[int, int] | None = None,
+    ) -> AnchorPoint:
+        return AnchorPoint(name=name, x=x, y=y, kind=kind, dir=dir)
+
+    p = Plane.iso(surf, (16, 4), face="top", w=16, d=16, emit_anchor=emit)
+    assert p.locations((0.25, 0.5), (0.75, 0.5)) == ((0.25, 0.5), (0.75, 0.5))
+    assert p.grid_locations(0.0, 0.0, 1.0, 1.0, cols=2, rows=2) == (
+        (0.25, 0.25),
+        (0.75, 0.25),
+        (0.25, 0.75),
+        (0.75, 0.75),
+    )
+    polar = p.polar_locations(0.5, 0.5, 0.25, 4)
+    assert len(polar) == 4
+    assert np.allclose(polar[0], (0.75, 0.5))
+    assert np.allclose(polar[1], (0.5, 0.75))
