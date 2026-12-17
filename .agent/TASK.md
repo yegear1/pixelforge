@@ -8,13 +8,27 @@
 
 ## Active Task
 
-_No active task queued. Track M (`[70.1]`–`[75.1]`) is complete._
+_No active task queued. Track N (`[76.1]`–`[82.1]`) is complete._
 
 ---
 
 ## Completed Tasks Log
 
 _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
+
+- `[82.1]` Sync `inspect api`, Documentation & Pilot Verification (`1bc78ed`)
+
+- `[81.1]` Chained Mounts (`prop.anchor`) & Typed `Joint` Validation (`kind`/`dir`) in `.scene.py` (`cdb82a5`)
+
+- `[80.1]` Morphology (`dilate` / `erode`) & Discrete 2D `sweep` Along Curves (`11c909e`)
+
+- `[79.1]` Region & Edge Selectors (`last_mask` / `Select.LAST` & directional `edge_filter` / `rim_light`) (`00580aa`)
+
+- `[78.1]` Declarative Alignment (`align`) & Spatial Distributors (`locations`, `grid_locations`, `polar_locations`) (`239f9eb`)
+
+- `[77.1]` Native Isometric Planes & Subplanes (`iso_plane`, `subplane`, `offset`, `mirror_u/v`) (`af40148`)
+
+- `[76.1]` Compositional Layer Modes (`mode="add" | "subtract" | "intersect" | "under" | "private"`) & `mirror_y` (`50aaecb`)
 
 - `[75.1]` Pilot Showcase Assets & Visual Verification (`cozy_room_iso`, `cozy_hut_iso`, `cozy_train_iso`) (`087bb70`)
 
@@ -94,6 +108,9 @@ _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
 ---
 
 ## Backlog (Upcoming, in priority order)
+
+### Track N — `build123d` Compositional Geometry & Assembly Parity
+_All Track N items promoted or completed._
 
 ### Track M — Cozy Isometric Dioramas, Curved Cutaways & Chibi Poses
 _All Track M items promoted or completed._

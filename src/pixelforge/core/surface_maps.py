@@ -11,6 +11,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 MirrorSource = Literal["left", "right"]
+MirrorYSource = Literal["top", "bottom"]
 
 Normal3D = tuple[float, float, float]
 
@@ -297,6 +298,24 @@ class SurfaceMaps:
             self.normals[:, :half, :] = mirrored_n
             self.height_data[:, :half] = self.height_data[
                 :, self.width - 1 : self.width - half - 1 : -1
+            ]
+
+    def mirror_y(self, source: MirrorYSource) -> None:
+        """Mirror normals (negating `ny`) and height vertically."""
+        half = self.height // 2
+        if half <= 0:
+            return
+        if source == "top":
+            mirrored_n = self.normals[half - 1 :: -1, :, :].copy()
+            mirrored_n[..., 1] = -mirrored_n[..., 1]
+            self.normals[self.height - half :, :, :] = mirrored_n
+            self.height_data[self.height - half :, :] = self.height_data[half - 1 :: -1, :]
+        else:
+            mirrored_n = self.normals[self.height - 1 : self.height - half - 1 : -1, :, :].copy()
+            mirrored_n[..., 1] = -mirrored_n[..., 1]
+            self.normals[:half, :, :] = mirrored_n
+            self.height_data[:half, :] = self.height_data[
+                self.height - 1 : self.height - half - 1 : -1, :
             ]
 
     def flip_x(self) -> None:

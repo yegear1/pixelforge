@@ -23,6 +23,8 @@ LightingAngle = Literal["top-left", "top-right", "top"]
 AutotileMode = Literal["cardinal16", "blob47"]
 BitmapFontPreset = Literal["4x6", "5x7", "6x8", "8x10"]
 LayerRole = Literal["visual", "collision", "walkable", "occlusion", "interact"]
+AlignMode = Literal["min", "center", "max"]
+AlignSpec = AlignMode | tuple[AlignMode, AlignMode]
 PaletteFlag = Literal[
     "outline",
     "emissive",

@@ -69,9 +69,9 @@ Choose the right drawing primitive per structural role—hybrid combinations are
 
 | Primitive Family | Best For | Why |
 |---|---|---|
-| **`Plane` (`with a.plane(...)`) / `iso_box` / `iso_tile`** | Isometric `iso-2:1` & `top-down` architecture, racks, desks, crates, monitors, beveled panels | Automatic affine projection, normalized `(u, v)` coordinates, `extrude_y`, `bevel`, and `plane.anchor()`. |
-| **`spr(grid, x, y, color_map)`** | Micro-details, runes, faces, foliage clusters, icons, `--emit-spr` reference stamps | Exact pixel-by-pixel cluster control where geometric primitives look blocky. |
-| **Organic Primitives (`ellipse`, `capsule`, `polygon`, `bezier`, `arc`) + `clip="opaque"`** | Characters, creatures, rounded vessels, cables, curved silhouettes, directional volume | Clean integer-grid curves + alpha-locked shading (`shade_ramp`) without spilling past outlines. |
+| **`Plane` (`with a.plane(...)` / `a.iso_plane(...)`) / `iso_box` / `iso_tile`** | Isometric `iso-2:1` & `top-down` architecture, racks, desks, crates, monitors, beveled panels | Automatic affine projection, normalized `(u, v)` coordinates, `subplane`, `offset`, `mirror_u`/`mirror_v`, `extrude_y`, `bevel`, and `plane.anchor()`. |
+| **`spr(grid, x, y, color_map, align=...)`** | Micro-details, runes, faces, foliage clusters, icons, `--emit-spr` reference stamps | Exact pixel-by-pixel cluster control with declarative `align` (`"min"\|"center"\|"max"`) and `locations`/`grid_locations`/`polar_locations`. |
+| **Organic Primitives (`ellipse`, `capsule`, `polygon`, `bezier`, `arc`, `sweep`) + `mode="intersect"` / `region="last"`** | Characters, creatures, rounded vessels, cables/tubes, curved silhouettes, directional volume | Clean integer-grid curves + `mode="intersect"`/`"subtract"`/`"under"`/`"private"` layers, `Select.LAST` (`region="last"`) shading, `rim_light`/`edge_filter`, and `dilate`/`erode`. |
 | **Hybrid Pattern** | Hero props & scenes | Build structural hull with `iso_box`/`Plane`, shade with `clip="opaque"`, then stamp crisp emblems/faces/screens with `a.spr()`. |
 
 ---

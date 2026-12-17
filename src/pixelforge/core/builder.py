@@ -19,7 +19,7 @@ from pixelforge.core._drawing_mixin import (
 )
 from pixelforge.core.palette import PaletteLookup
 from pixelforge.core.prng import hashf, mulberry32
-from pixelforge.core.surface import IndexedSurface, MirrorSource
+from pixelforge.core.surface import IndexedSurface, MirrorSource, MirrorYSource
 from pixelforge.core.types import (
     TRANSPARENT_INDEX,
     AnchorPoint,
@@ -100,6 +100,7 @@ def _infer_layer_role(name: str) -> LayerRole:
 
 
 LayerClip = Literal["none", "opaque"]
+LayerMode = Literal["add", "subtract", "intersect", "under", "private"]
 
 
 @dataclass
@@ -113,8 +114,10 @@ class _LayerFrame:
     bevel: tuple[int, int] | None
     mirror_x: bool | MirrorSource
     layer: Layer
+    mirror_y: bool | MirrorYSource = False
     z: float | None = None
     clip: LayerClip = "none"
+    mode: LayerMode = "add"
 
 
 class Layer(DrawingMixin):
@@ -445,9 +448,11 @@ class Asset[PalT = PaletteLookup](DrawingMixin):
         sel_out: SelOutSpec | None = None,
         bevel: tuple[int, int] | None = None,
         mirror_x: bool | MirrorSource = False,
+        mirror_y: bool | MirrorYSource = False,
         role: LayerRole | None = None,
         z: float | None = None,
         clip: LayerClip = "none",
+        mode: LayerMode = "add",
     ) -> Layer:
         """Push an isolated compositional layer composited onto its parent on exit."""
         if not name:
@@ -455,6 +460,9 @@ class Asset[PalT = PaletteLookup](DrawingMixin):
             raise ValueError(msg)
         if clip not in ("none", "opaque"):
             msg = f"Unsupported layer clip mode: {clip!r}"
+            raise ValueError(msg)
+        if mode not in ("add", "subtract", "intersect", "under", "private"):
+            msg = f"Unsupported layer mode: {mode!r}"
             raise ValueError(msg)
         resolved_role = role if role is not None else _infer_layer_role(name)
         parent = self.surface
@@ -494,8 +502,10 @@ class Asset[PalT = PaletteLookup](DrawingMixin):
                 bevel=bevel,
                 mirror_x=mirror_x,
                 layer=layer_obj,
+                mirror_y=mirror_y,
                 z=z,
                 clip=clip,
+                mode=mode,
             )
         )
         return layer_obj
@@ -547,6 +557,9 @@ class Asset[PalT = PaletteLookup](DrawingMixin):
         if frame.mirror_x:
             source: MirrorSource = "left" if frame.mirror_x is True else frame.mirror_x
             surf.mirror_x(source)
+        if frame.mirror_y:
+            source_y: MirrorYSource = "top" if frame.mirror_y is True else frame.mirror_y
+            surf.mirror_y(source_y)
         if frame.bevel is not None:
             surf.edge_mask(top_color=frame.bevel[0], bottom_color=frame.bevel[1])
         if frame.outline is not None:
@@ -554,27 +567,38 @@ class Asset[PalT = PaletteLookup](DrawingMixin):
         if frame.sel_out is not None:
             _apply_sel_out(surf, frame.sel_out)
 
+        if frame.mode == "private":
+            return
+
         parent = self.surface
-        if frame.clip == "opaque":
+        if frame.clip == "opaque" or frame.mode == "intersect":
             _clip_surface_to_parent(surf, parent, frame.offset[0], frame.offset[1])
 
-        if frame.role != "visual":
+        if frame.role != "visual" and frame.mode != "subtract":
             self._record_layer_span(frame, surf)
         if self._track_layers:
             self._record_layer_diagnostic(frame, surf, depth=len(self._layer_stack))
         if self._capture_layers:
             self._record_captured_layer(frame, surf, depth=len(self._layer_stack))
 
+        ox, oy = frame.offset
+        if frame.mode == "subtract":
+            parent.subtract_layer(surf, ox, oy)
+            return
+
         z_offset = 0.0
         if parent.maps is not None and surf.maps is not None:
             z_offset = _compute_layer_z_offset(
                 parent,
                 surf,
-                frame.offset[0],
-                frame.offset[1],
+                ox,
+                oy,
                 explicit_z=frame.z,
             )
-        parent.blit_layer(surf, frame.offset[0], frame.offset[1], z_offset=z_offset)
+        if frame.mode == "under":
+            parent.blit_under(surf, ox, oy, z_offset=z_offset)
+        else:
+            parent.blit_layer(surf, ox, oy, z_offset=z_offset)
 
     def _record_layer_span(self, frame: _LayerFrame, surf: IndexedSurface) -> None:
         ys, xs = np.nonzero(surf.data != TRANSPARENT_INDEX)
@@ -836,6 +860,7 @@ __all__ = [
     "Asset",
     "Layer",
     "LayerClip",
+    "LayerMode",
     "LayerSemanticSpan",
     "ScatterMask",
     "SelOutSpec",

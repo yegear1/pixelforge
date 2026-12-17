@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Literal
 
 import numpy as np
+from numpy.typing import NDArray
 
-from pixelforge.core.font import draw_indexed_text
+from pixelforge.core.font import draw_indexed_text, measure_bitmap_text
 from pixelforge.core.iso import (
     IsoAnchor,
     IsoRampDirection,
@@ -18,16 +20,20 @@ from pixelforge.core.iso import (
     iso_ramp,
     iso_tile,
 )
-from pixelforge.core.plane import Plane, Point2D
+from pixelforge.core.plane import IsoFace, Plane, Point2D
 from pixelforge.core.surface import (
     DitherMask,
     DitherPattern,
+    EdgeDirection,
     IndexedSurface,
     MirrorSource,
+    MirrorYSource,
+    RegionSpec,
 )
 from pixelforge.core.surface_maps import Normal3D
 from pixelforge.core.types import (
     TRANSPARENT_INDEX,
+    AlignSpec,
     AnchorPoint,
     BitmapFontPreset,
     HitboxRect,
@@ -39,12 +45,51 @@ SelOutSpec = int | tuple[int, int] | tuple[int, int, int]
 AnchorAlign = Literal["center", "bottom-center", "top-left"]
 
 
+def _resolve_aligned_origin(
+    x: int | float,
+    y: int | float,
+    w: int | float,
+    h: int | float,
+    align: AlignSpec | None,
+) -> tuple[float, float]:
+    if align is None:
+        return (float(x), float(y))
+    ax, ay = (align, align) if isinstance(align, str) else align
+    ox = float(x)
+    oy = float(y)
+    if ax == "center":
+        ox -= float(w) * 0.5
+    elif ax == "max":
+        ox -= float(w)
+    elif ax != "min":
+        msg = f"Unsupported align mode: {ax!r}"
+        raise ValueError(msg)
+    if ay == "center":
+        oy -= float(h) * 0.5
+    elif ay == "max":
+        oy -= float(h)
+    elif ay != "min":
+        msg = f"Unsupported align mode: {ay!r}"
+        raise ValueError(msg)
+    return (ox, oy)
+
+
 class DrawingMixin:
     """Shared drawing, scatter, recolor, and metadata helpers for `Asset` and `Layer`."""
 
     @property
     def surface(self) -> IndexedSurface:
         raise NotImplementedError
+
+    @property
+    def last_bounds(self) -> tuple[int, int, int, int] | None:
+        """Bounding box `(x, y, w, h)` of the last modified region on the active surface."""
+        return self.surface.last_bounds
+
+    @property
+    def last_mask(self) -> NDArray[np.bool_] | None:
+        """Full boolean mask of the last modified region on the active surface."""
+        return self.surface.last_mask
 
     def _next_rng(self) -> float:
         raise NotImplementedError
@@ -105,6 +150,26 @@ class DrawingMixin:
         """Open a normalized `(u, v)` affine `Plane` context onto the active surface."""
         return self._make_plane(p0, p1, p2, normal=normal)
 
+    def iso_plane(
+        self,
+        origin: Point2D,
+        *,
+        face: IsoFace = "top",
+        w: int | float = 16,
+        d: int | float | None = None,
+        h: int | float = 16,
+    ) -> Plane:
+        """Open a native 2:1 isometric `Plane` for `"top"`, `"left"`, or `"right"` faces."""
+        return Plane.iso(
+            self.surface,
+            origin,
+            face=face,
+            w=w,
+            d=d,
+            h=h,
+            emit_anchor=self._emit_anchor,
+        )
+
     def put(self, x: int | float, y: int | float, color: int) -> None:
         """Write a single integer-grid pixel (1px surgical escape hatch)."""
         self.surface.put(x, y, color)
@@ -130,9 +195,11 @@ class DrawingMixin:
         color: int,
         *,
         fill: bool = True,
+        align: AlignSpec | None = None,
     ) -> None:
         """Draw an axis-aligned rectangle onto the active surface."""
-        self.surface.rect(x, y, w, h, color, fill=fill)
+        ox, oy = _resolve_aligned_origin(x, y, w, h, align)
+        self.surface.rect(ox, oy, w, h, color, fill=fill)
 
     def rounded_rect(
         self,
@@ -144,9 +211,11 @@ class DrawingMixin:
         color: int,
         *,
         fill: bool = True,
+        align: AlignSpec | None = None,
     ) -> None:
         """Draw a pixel-crisp rounded rectangle onto the active surface."""
-        self.surface.rounded_rect(x, y, w, h, radius, color, fill=fill)
+        ox, oy = _resolve_aligned_origin(x, y, w, h, align)
+        self.surface.rounded_rect(ox, oy, w, h, radius, color, fill=fill)
 
     def line(
         self,
@@ -246,6 +315,38 @@ class DrawingMixin:
         """Draw a filled or 1px-stroked capsule onto the active surface."""
         self.surface.capsule(x0, y0, x1, y1, radius, color, fill=fill)
 
+    def dilate(self, radius: int = 1, color: int | None = None) -> int:
+        """Morphologically expand opaque pixels by `radius` and return newly filled count."""
+        return self.surface.dilate(radius, color=color)
+
+    def erode(self, radius: int = 1) -> int:
+        """Morphologically shrink opaque pixels by `radius` and return cleared count."""
+        return self.surface.erode(radius)
+
+    def sweep(
+        self,
+        points: Sequence[Point2D],
+        radius: int,
+        color: int,
+        *,
+        bezier: bool = False,
+        steps: int | None = None,
+        shade: int | None = None,
+        highlight: int | None = None,
+        outline: int | None = None,
+    ) -> None:
+        """Sweep a circular cross-section of `radius` along a polyline or Bezier curve."""
+        self.surface.sweep(
+            points,
+            radius,
+            color,
+            bezier=bezier,
+            steps=steps,
+            shade=shade,
+            highlight=highlight,
+            outline=outline,
+        )
+
     def cleanup_jaggies(
         self,
         *,
@@ -271,9 +372,21 @@ class DrawingMixin:
         pattern: DitherPattern = "bayer4",
         ratio: float = 0.5,
         mask: DitherMask = "all",
+        region: RegionSpec = "all",
     ) -> None:
         """Apply ordered Bayer 2x2/4x4 or checker dithering onto the active surface."""
-        self.surface.dither(x, y, w, h, color_a, color_b, pattern=pattern, ratio=ratio, mask=mask)
+        self.surface.dither(
+            x,
+            y,
+            w,
+            h,
+            color_a,
+            color_b,
+            pattern=pattern,
+            ratio=ratio,
+            mask=mask,
+            region=region,
+        )
 
     def spr(
         self,
@@ -281,13 +394,84 @@ class DrawingMixin:
         x: int | float,
         y: int | float,
         color_map: Mapping[str, int],
+        *,
+        align: AlignSpec | None = None,
     ) -> None:
         """Stamp an ASCII sprite grid onto the active surface."""
-        self.surface.spr(grid, x, y, color_map)
+        if align is not None:
+            sh = len(grid)
+            sw = max((len(row) for row in grid), default=0)
+            ox, oy = _resolve_aligned_origin(x, y, sw, sh, align)
+        else:
+            ox, oy = float(x), float(y)
+        self.surface.spr(grid, ox, oy, color_map)
+
+    def locations(self, *pts: Point2D) -> tuple[tuple[int, int], ...]:
+        """Return deterministic integer `(x, y)` coordinates from explicit points."""
+        return tuple((round(pt[0]), round(pt[1])) for pt in pts)
+
+    def grid_locations(
+        self,
+        x: int | float,
+        y: int | float,
+        w: int | float,
+        h: int | float,
+        *,
+        cols: int,
+        rows: int,
+        center: bool = True,
+    ) -> tuple[tuple[int, int], ...]:
+        """Return deterministic `(x, y)` grid sample points inside `(x, y, w, h)`."""
+        if cols <= 0 or rows <= 0:
+            return ()
+        fx = float(x)
+        fy = float(y)
+        fw = float(w)
+        fh = float(h)
+        pts: list[tuple[int, int]] = []
+        for r in range(rows):
+            ry_off = (r + 0.5) if center else float(r)
+            py = round(fy + ry_off * fh / rows)
+            for c in range(cols):
+                cx_off = (c + 0.5) if center else float(c)
+                px = round(fx + cx_off * fw / cols)
+                pts.append((px, py))
+        return tuple(pts)
+
+    def polar_locations(
+        self,
+        cx: int | float,
+        cy: int | float,
+        radius: int | float,
+        count: int,
+        *,
+        start_deg: float = 0.0,
+        end_deg: float = 360.0,
+        ry: int | float | None = None,
+        endpoint: bool = False,
+    ) -> tuple[tuple[int, int], ...]:
+        """Return deterministic `(x, y)` points along a circle or `2:1` iso ellipse."""
+        if count <= 0:
+            return ()
+        rx_val = float(radius)
+        ry_val = float(ry) if ry is not None else rx_val
+        denom = max(1, count - 1) if endpoint else count
+        pts: list[tuple[int, int]] = []
+        for i in range(count):
+            deg = start_deg + (end_deg - start_deg) * (i / denom)
+            rad = math.radians(deg)
+            px = round(float(cx) + rx_val * math.cos(rad))
+            py = round(float(cy) + ry_val * math.sin(rad))
+            pts.append((px, py))
+        return tuple(pts)
 
     def mirror_x(self, source: MirrorSource = "left") -> None:
         """Mirror one horizontal half of the active surface onto the other."""
         self.surface.mirror_x(source)
+
+    def mirror_y(self, source: MirrorYSource = "top") -> None:
+        """Mirror one vertical half of the active surface onto the other."""
+        self.surface.mirror_y(source)
 
     def flip_x(self) -> None:
         """Flip the active surface horizontally."""
@@ -318,6 +502,7 @@ class DrawingMixin:
         *,
         bounds: tuple[int, int, int, int] | None = None,
         ignore_colors: Sequence[int] | None = None,
+        region: RegionSpec = "all",
     ) -> None:
         """Outline outer alpha boundaries and optional interior material seams."""
         self.surface.selective_outline(
@@ -325,6 +510,7 @@ class DrawingMixin:
             inner_color,
             bounds=bounds,
             ignore_colors=ignore_colors,
+            region=region,
         )
 
     def edge_mask(
@@ -334,6 +520,42 @@ class DrawingMixin:
     ) -> None:
         """Recolor top/bottom exposed opaque edge pixels for bevels and rims."""
         self.surface.edge_mask(top_color, bottom_color)
+
+    def edge_filter(
+        self,
+        direction: EdgeDirection,
+        color: int,
+        *,
+        bounds: tuple[int, int, int, int] | None = None,
+        only_colors: Sequence[int] | None = None,
+        region: RegionSpec = "all",
+    ) -> int:
+        """Recolor exposed opaque edge pixels facing `direction` and return pixel count."""
+        return self.surface.edge_filter(
+            direction,
+            color,
+            bounds=bounds,
+            only_colors=only_colors,
+            region=region,
+        )
+
+    def rim_light(
+        self,
+        color: int,
+        *,
+        direction: EdgeDirection = "top_left",
+        bounds: tuple[int, int, int, int] | None = None,
+        only_colors: Sequence[int] | None = None,
+        region: RegionSpec = "all",
+    ) -> int:
+        """Apply a directional 1px rim highlight along exposed silhouette edges."""
+        return self.surface.rim_light(
+            color,
+            direction=direction,
+            bounds=bounds,
+            only_colors=only_colors,
+            region=region,
+        )
 
     def bevel_rect(
         self,
@@ -347,13 +569,15 @@ class DrawingMixin:
         lighting_angle: LightingAngle | None = None,
         recessed: bool = False,
         outline: int | None = None,
+        align: AlignSpec | None = None,
     ) -> None:
         """Draw a filled rectangle with directional bevel highlights and shadows from `ramp`."""
         resolved_ramp = self._resolve_pal_ramp(ramp)
         angle = self._default_lighting_angle() if lighting_angle is None else lighting_angle
+        ox, oy = _resolve_aligned_origin(x, y, w, h, align)
         self.surface.bevel_rect(
-            x,
-            y,
+            ox,
+            oy,
             w,
             h,
             resolved_ramp,
@@ -373,6 +597,7 @@ class DrawingMixin:
         dither: bool = False,
         preserve_outline: bool = True,
         outline_color: int | None = None,
+        region: RegionSpec = "all",
     ) -> int:
         """Directionally shade opaque pixels across `ramp` (dark-to-light) by `lighting_angle`."""
         resolved_ramp = self._resolve_pal_ramp(ramp)
@@ -386,6 +611,7 @@ class DrawingMixin:
             dither=dither,
             preserve_outline=preserve_outline,
             outline_color=resolved_outline,
+            region=region,
         )
 
     def text(
@@ -403,13 +629,27 @@ class DrawingMixin:
         line_height: int | None = None,
         proportional: bool = False,
         tabular_digits: bool = True,
+        align: AlignSpec | None = None,
     ) -> None:
         """Render crisp 1x bitmap text onto the active surface using palette indices."""
+        if align is not None:
+            mw, mh = measure_bitmap_text(
+                text,
+                font=font,
+                scale=scale,
+                letter_spacing=letter_spacing,
+                line_height=line_height,
+                proportional=proportional,
+                tabular_digits=tabular_digits,
+            )
+            ox, oy = _resolve_aligned_origin(x, y, mw, mh, align)
+        else:
+            ox, oy = float(x), float(y)
         draw_indexed_text(
             self.surface,
             text,
-            round(x),
-            round(y),
+            round(ox),
+            round(oy),
             color,
             font=font,
             scale=scale,
@@ -604,6 +844,7 @@ class DrawingMixin:
         mask: ScatterMask = "opaque",
         bounds: tuple[int, int, int, int] | None = None,
         only_colors: Sequence[int] | None = None,
+        region: RegionSpec = "all",
     ) -> int:
         """Deterministically place `count` pixels onto masked coordinates using `rng`."""
         if count <= 0:
@@ -638,6 +879,15 @@ class DrawingMixin:
             msg = f"Unsupported scatter mask: {mask!r}"
             raise ValueError(msg)
 
+        if region == "last":
+            last_full = surf.last_mask
+            if last_full is None:
+                return 0
+            eligible &= last_full[y0:y1, x0:x1]
+        elif region != "all":
+            msg = f"Unsupported region selector: {region!r}"
+            raise ValueError(msg)
+
         if only_colors is not None:
             allowed = np.isin(patch, np.array([int(c) for c in only_colors], dtype=np.uint8))
             eligible &= allowed
@@ -656,7 +906,10 @@ class DrawingMixin:
             indices[i], indices[j] = indices[j], indices[i]
             ry, rx = int(coords[indices[i], 0]), int(coords[indices[i], 1])
             color = palette_choices[int(self._next_rng() * len(palette_choices))]
-            surf.put(x0 + rx, y0 + ry, color)
+            px, py = x0 + rx, y0 + ry
+            surf.data[py, px] = color
+            if surf.maps is not None:
+                surf.maps.write_pixel(px, py, erase=(color == TRANSPARENT_INDEX))
         return picks
 
     def recolor(self, mapping: Mapping[str | int, str | int]) -> None:

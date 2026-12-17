@@ -354,3 +354,141 @@ def test_layer_clip_opaque_prevents_bleed() -> None:
     assert a.layer_diagnostics[0].opaque_bbox == (4, 4, 6, 6)
     assert a.captured_layers[1].pixel_count == 16
     assert a.captured_layers[1].opaque_bbox == (4, 4, 4, 4)
+
+
+def test_layer_modes_and_mirror_y() -> None:
+    """Verify `LayerMode` (`add`, `subtract`, `intersect`, `under`, `private`) and `mirror_y`."""
+    style = _make_test_style()
+    spec = AssetSpec(
+        id="layer_modes",
+        style_id="test-homelab",
+        width=16,
+        height=16,
+        perspective="side",
+        states=("idle",),
+    )
+    a = Asset(spec, style, track_maps=True)
+
+    with pytest.raises(ValueError, match="Unsupported layer mode"):
+        a.layer("bad", mode="nope")  # type: ignore[arg-type]
+
+    a.rect(4, 4, 8, 8, 1)
+
+    # mode="under" paints behind existing pixels
+    with a.layer("bg", mode="under") as bg:
+        bg.rect(2, 2, 12, 12, 2)
+    assert a.get(2, 2) == 2
+    assert a.get(4, 4) == 1
+
+    # mode="intersect" alpha-locks to parent's opaque region
+    with a.layer("hl", mode="intersect") as hl:
+        hl.rect(0, 0, 6, 6, 3)
+    assert a.get(0, 0) == TRANSPARENT_INDEX
+    assert a.get(2, 2) == 3
+
+    # mode="subtract" carves out parent pixels
+    with a.layer("cut", offset=(4, 4), size=(4, 4), mode="subtract") as cut:
+        cut.rect(0, 0, 4, 4, 1)
+    assert a.get(4, 4) == TRANSPARENT_INDEX
+    assert a.get(7, 7) == TRANSPARENT_INDEX
+    assert a.get(8, 8) == 1
+
+    # mode="private" executes isolated without compositing onto parent
+    with a.layer("scratch", mode="private") as scratch:
+        scratch.rect(0, 0, 16, 16, 4)
+        assert scratch.get(0, 0) == 4
+    assert a.get(0, 0) == TRANSPARENT_INDEX
+
+    # mirror_y on layer and via DrawingMixin
+    with a.layer("sym", offset=(0, 0), size=(4, 6), mirror_y=True) as sym:
+        sym.put(1, 0, 5)
+    assert a.get(1, 5) == 5
+
+    a.put(15, 0, 6)
+    a.mirror_y("top")
+    assert a.get(15, 15) == 6
+
+
+def test_declarative_align_and_spatial_distributors() -> None:
+    """Verify `align` on primitives and `locations`, `grid_locations`, `polar_locations`."""
+    style = _make_test_style()
+    spec = AssetSpec(
+        id="align_dist_test",
+        style_id="test-homelab",
+        width=32,
+        height=32,
+        perspective="iso-2:1",
+        states=("idle",),
+    )
+    a = Asset(spec, style)
+
+    # align="center" and ("max", "min") on rect, rounded_rect, bevel_rect, spr, text
+    a.rect(16, 16, 4, 4, 1, align="center")
+    assert a.get(14, 14) == 1
+    assert a.get(17, 17) == 1
+    assert a.get(13, 14) == TRANSPARENT_INDEX
+
+    a.rounded_rect(10, 10, 4, 4, 1, 2, align="max")
+    assert a.get(6, 7) == 2
+    assert a.get(10, 10) == TRANSPARENT_INDEX
+
+    a.bevel_rect(20, 4, 4, 4, (1, 2, 3), align=("center", "min"))
+    assert a.get(18, 4) == 3  # highlight at top-left of (18, 4)
+
+    a.spr(["##", "##"], 28, 28, {"#": 4}, align="max")
+    assert a.get(26, 26) == 4
+    assert a.get(28, 28) == TRANSPARENT_INDEX
+
+    a.text("A", 16, 28, 5, align=("center", "max"))
+    assert np.count_nonzero(a.root_surface.data == 5) > 0
+
+    with pytest.raises(ValueError, match="Unsupported align mode"):
+        a.rect(0, 0, 2, 2, 1, align="middle")  # type: ignore[arg-type]
+
+    # Spatial distributors
+    assert a.locations((1.4, 2.6), (5, 6)) == ((1, 3), (5, 6))
+    assert a.grid_locations(0, 0, 10, 10, cols=2, rows=2) == (
+        (2, 2),
+        (8, 2),
+        (2, 8),
+        (8, 8),
+    )
+    assert a.grid_locations(0, 0, 10, 10, cols=2, rows=2, center=False) == (
+        (0, 0),
+        (5, 0),
+        (0, 5),
+        (5, 5),
+    )
+    iso_pts = a.polar_locations(16, 16, 8, 4, ry=4)
+    assert iso_pts == ((24, 16), (16, 20), (8, 16), (16, 12))
+
+
+def test_builder_region_last_scatter_and_edge_filter() -> None:
+    """Verify `last_bounds`, `last_mask`, `scatter(..., region='last')`, and `rim_light`."""
+    from pixelforge.core.surface import Select
+
+    style = _make_test_style()
+    spec = AssetSpec(
+        id="region_select_test",
+        style_id="test-homelab",
+        width=16,
+        height=16,
+        perspective="side",
+        states=("idle",),
+    )
+    a = Asset(spec, style)
+    a.rect(1, 1, 4, 4, 1)
+    a.rect(8, 8, 5, 5, 2)
+    assert a.last_bounds == (8, 8, 5, 5)
+    assert a.last_mask is not None
+    assert a.last_mask[8, 8]
+    assert not a.last_mask[1, 1]
+
+    placed = a.scatter(10, 3, region=Select.LAST)
+    assert placed == 10
+    assert np.all(a.root_surface.data[1:5, 1:5] == 1)
+
+    lit = a.rim_light(4, direction="top", region="last")
+    assert lit == 5
+    assert a.get(10, 8) == 4
+    assert a.get(2, 1) == 1

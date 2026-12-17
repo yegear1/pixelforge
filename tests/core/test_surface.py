@@ -347,3 +347,126 @@ def test_selective_outline_outer_and_interior_seams() -> None:
     a.selective_outline(a.pal["COCOA_OUTLINE"], a.pal["ESPRESSO"])
     assert a.get(1, 4) == a.pal["COCOA_OUTLINE"]
     assert a.get(6, 4) == a.pal["ESPRESSO"]
+
+
+def test_surface_subtract_under_and_mirror_y() -> None:
+    """Verify `subtract_layer`, `blit_under`, and `mirror_y` pixel + map semantics."""
+    dst = IndexedSurface(8, 8, track_maps=True)
+    dst.rect(2, 2, 4, 4, 1, fill=True)
+
+    # blit_under writes only where destination is transparent
+    under = IndexedSurface(8, 8, track_maps=True)
+    under.rect(1, 1, 6, 6, 2, fill=True)
+    dst.blit_under(under, 0, 0)
+    assert dst.get(1, 1) == 2
+    assert dst.get(2, 2) == 1  # existing pixel preserved
+
+    # subtract_layer clears opaque sub-layer pixels and resets maps
+    cut = IndexedSurface(4, 4, track_maps=True)
+    cut.rect(0, 0, 2, 2, 5, fill=True)
+    dst.subtract_layer(cut, 2, 2)
+    assert dst.get(2, 2) == TRANSPARENT_INDEX
+    assert dst.get(3, 3) == TRANSPARENT_INDEX
+    assert dst.get(4, 4) == 1
+    assert dst.maps is not None
+    assert float(dst.maps.height_data[2, 2]) == 0.0
+
+    # mirror_y mirrors top onto bottom and bottom onto top
+    sym = IndexedSurface(4, 6)
+    sym.put(1, 0, 7)
+    sym.put(2, 1, 8)
+    sym.mirror_y("top")
+    assert sym.get(1, 5) == 7
+    assert sym.get(2, 4) == 8
+
+    sym_b = IndexedSurface(4, 6)
+    sym_b.put(1, 5, 9)
+    sym_b.mirror_y("bottom")
+    assert sym_b.get(1, 0) == 9
+
+
+def test_last_region_selectors_and_edge_filter_rim_light() -> None:
+    """Verify `last_bounds`, `last_mask`, `region='last'`, `edge_filter`, and `rim_light`."""
+    from pixelforge.core.surface import Select
+
+    surf = IndexedSurface(16, 16)
+    assert surf.last_bounds is None
+    assert surf.last_mask is None
+
+    # Draw first shape (untouched by region="last" after second shape)
+    surf.rect(1, 1, 4, 4, 1, fill=True)
+    assert surf.last_bounds == (1, 1, 4, 4)
+
+    # Draw second shape (circle) and verify last_mask tracks exact circle pixels
+    surf.circle(10, 10, 3, 2, fill=True)
+    assert surf.last_bounds == (7, 7, 7, 7)
+    mask = surf.last_mask
+    assert mask is not None
+    assert mask[10, 10]
+    assert not mask[7, 7]  # corner outside circle
+
+    # shade_volume with region=Select.LAST only shades the circle, not rect at (1, 1)
+    shaded = surf.shade_volume((10, 11, 12), region=Select.LAST)
+    assert shaded > 0
+    assert surf.get(2, 2) == 1
+
+    # dither with region="last" only dithers the circle
+    surf.rect(1, 1, 4, 4, 1, fill=True)
+    surf.rect(8, 8, 4, 4, 2, fill=True)
+    surf.dither(0, 0, 16, 16, 3, 4, pattern="checker", region="last")
+    assert surf.get(2, 2) == 1
+    assert surf.get(8, 8) in (3, 4)
+
+    # selective_outline with region="last" only outlines the second rect
+    surf2 = IndexedSurface(16, 16)
+    surf2.rect(1, 1, 3, 3, 1, fill=True)
+    surf2.rect(9, 9, 3, 3, 2, fill=True)
+    surf2.selective_outline(0, region="last")
+    assert surf2.get(0, 1) == TRANSPARENT_INDEX
+    assert surf2.get(8, 10) == 0
+
+    # directional edge_filter & rim_light with only_colors
+    surf3 = IndexedSurface(10, 10)
+    surf3.rect(2, 2, 4, 4, 1, fill=True)
+    surf3.rect(6, 2, 2, 4, 2, fill=True)
+    count = surf3.rim_light(9, direction="top_left", only_colors=(1,))
+    assert count > 0
+    assert surf3.get(2, 2) == 9  # top-left of color 1
+    assert surf3.get(6, 2) == 2  # color 2 untouched
+    assert surf3.edge_filter("right", 8, only_colors=(2,)) == 4
+    assert surf3.get(7, 3) == 8
+
+
+def test_morphology_dilate_erode_and_sweep() -> None:
+    """Verify `dilate`, `erode`, and discrete 2D `sweep` along polylines and Bezier paths."""
+    surf = IndexedSurface(16, 16)
+    surf.rect(6, 6, 4, 4, 2, fill=True)
+    added = surf.dilate(1)
+    assert added == 16  # 4 edges * 4px (4-connected disk for r=1)
+    assert surf.get(5, 6) == 2
+    assert surf.get(5, 5) == TRANSPARENT_INDEX
+
+    # dilate with explicit color
+    added2 = surf.dilate(1, color=3)
+    assert added2 > 0
+    assert surf.get(5, 5) == 3
+
+    # erode shrinks back
+    removed = surf.erode(1)
+    assert removed > 0
+    assert surf.get(5, 5) == TRANSPARENT_INDEX
+
+    # sweep along polyline with shade, highlight, outline
+    tube = IndexedSurface(32, 24)
+    tube.sweep(((4, 12), (16, 12), (26, 8)), 2, 5, shade=6, highlight=7, outline=0)
+    assert tube.get(10, 12) == 5
+    assert tube.get(10, 10) == 7  # top highlight
+    assert tube.get(10, 14) == 6  # bottom shade
+    assert tube.get(10, 9) == 0  # outer outline
+
+    # sweep along Bezier curve
+    bz = IndexedSurface(32, 32)
+    bz.sweep(((4, 24), (16, 4), (28, 24)), 2, 4, bezier=True, steps=12)
+    assert bz.get(4, 24) == 4
+    assert bz.get(16, 14) == 4
+    assert bz.get(28, 24) == 4

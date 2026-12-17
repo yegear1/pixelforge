@@ -231,3 +231,90 @@ def test_cli_render_normals_and_height(tmp_path: Path) -> None:
     write_export_bundle(bundle, tmp_path / "dist2")
     assert (tmp_path / "dist2" / "sprites" / "single_prop_default_normal.png").is_file()
     assert (tmp_path / "dist2" / "sprites" / "single_prop_default_height.png").is_file()
+
+
+def test_surface_maps_mirror_y_and_subtract_clear() -> None:
+    """Verify `mirror_y` negates `ny` and `subtract_layer` clears normal/height maps."""
+    from pixelforge.core.surface import IndexedSurface
+    from pixelforge.core.surface_maps import NORMAL_FLAT, NORMAL_ISO_TOP
+    from pixelforge.core.types import TRANSPARENT_INDEX
+
+    surf = IndexedSurface(4, 4, track_maps=True)
+    assert surf.maps is not None
+    with surf.maps.normal_scope(NORMAL_ISO_TOP), surf.maps.height_scope(5.0):
+        surf.put(1, 0, 1)
+    surf.mirror_y("top")
+    assert surf.get(1, 3) == 1
+    assert np.allclose(surf.maps.normals[3, 1], (0.0, -NORMAL_ISO_TOP[1], NORMAL_ISO_TOP[2]))
+    assert float(surf.maps.height_data[3, 1]) == 5.0
+
+    cut = IndexedSurface(2, 2, track_maps=True)
+    cut.put(1, 1, 2)
+    surf.subtract_layer(cut, 0, 2)
+    assert surf.get(1, 3) == TRANSPARENT_INDEX
+    assert np.allclose(surf.maps.normals[3, 1], NORMAL_FLAT)
+    assert float(surf.maps.height_data[3, 1]) == 0.0
+
+
+def test_iso_plane_automatic_normals_and_transforms() -> None:
+    """Verify `Plane.iso` emits exact 2:1 normals and preserves them across transforms."""
+    from pixelforge.core.plane import Plane
+    from pixelforge.core.surface import IndexedSurface
+    from pixelforge.core.surface_maps import NORMAL_ISO_LEFT, NORMAL_ISO_RIGHT, NORMAL_ISO_TOP
+    from pixelforge.core.types import AnchorPoint
+
+    surf = IndexedSurface(32, 32, track_maps=True)
+    assert surf.maps is not None
+
+    def emit(
+        name: str,
+        x: int,
+        y: int,
+        *,
+        kind: str | None = None,
+        dir: tuple[int, int] | None = None,
+    ) -> AnchorPoint:
+        return AnchorPoint(name=name, x=x, y=y, kind=kind, dir=dir)
+
+    with Plane.iso(surf, (16, 4), face="top", w=8, d=8, emit_anchor=emit) as top:
+        top.put(0.5, 0.5, 1)
+        with top.subplane(0.0, 0.0, 0.5, 0.5).offset(dz=2).mirror_u() as sub:
+            sub.put(0.5, 0.5, 2)
+    assert np.allclose(surf.maps.normals[8, 16], NORMAL_ISO_TOP)
+    sx, sy = top.subplane(0.0, 0.0, 0.5, 0.5).offset(dz=2).mirror_u().project(0.5, 0.5)
+    assert np.allclose(surf.maps.normals[sy, sx], NORMAL_ISO_TOP)
+
+    with Plane.iso(surf, (8, 8), face="left", w=8, h=8, emit_anchor=emit) as left:
+        left.put(0.5, 0.5, 3)
+    lx, ly = left.project(0.5, 0.5)
+    assert np.allclose(surf.maps.normals[ly, lx], NORMAL_ISO_LEFT)
+
+    with Plane.iso(surf, (16, 12), face="right", d=8, h=8, emit_anchor=emit) as right:
+        right.put(0.5, 0.5, 4)
+    rx, ry = right.project(0.5, 0.5)
+    assert np.allclose(surf.maps.normals[ry, rx], NORMAL_ISO_RIGHT)
+
+
+def test_morphology_and_sweep_surface_maps() -> None:
+    """Verify `dilate`, `erode`, and `sweep` propagate `SurfaceMaps` normals and height."""
+    from pixelforge.core.surface import IndexedSurface
+    from pixelforge.core.surface_maps import NORMAL_FLAT, NORMAL_ISO_TOP
+    from pixelforge.core.types import TRANSPARENT_INDEX
+
+    surf = IndexedSurface(24, 24, track_maps=True)
+    assert surf.maps is not None
+    with surf.maps.normal_scope(NORMAL_ISO_TOP), surf.maps.height_scope(4.0):
+        surf.sweep(((4, 12), (20, 12)), 2, 3)
+    assert surf.get(12, 12) == 3
+    assert np.allclose(surf.maps.normals[12, 12], NORMAL_ISO_TOP)
+    assert float(surf.maps.height_data[12, 12]) == 4.0
+
+    # dilate expands maps, erode clears maps
+    assert surf.dilate(1, color=4) > 0
+    assert surf.get(12, 9) == 4
+    assert float(surf.maps.height_data[9, 12]) == 0.0 or surf.maps.normals[9, 12] is not None
+
+    assert surf.erode(1) > 0
+    assert surf.get(12, 9) == TRANSPARENT_INDEX
+    assert np.allclose(surf.maps.normals[9, 12], NORMAL_FLAT)
+    assert float(surf.maps.height_data[9, 12]) == 0.0

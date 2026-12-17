@@ -165,6 +165,20 @@ def _check_placement_ergonomics(
                 )
             )
 
+    if not placement.joint_match and placement.joint_detail is not None:
+        key = ("scene-joint", target_id)
+        if key not in seen_keys:
+            seen_keys.add(key)
+            severity = "error" if scene_spec.strict_joints else "warning"
+            violations.append(
+                _violation(
+                    file_path,
+                    "scene-joint",
+                    f"{placement.joint_detail} in {label}",
+                    severity=severity,
+                )
+            )
+
     if placement.opaque_pixels > 0 and placement.occluded_pixels > 0:
         ratio = placement.occluded_pixels / placement.opaque_pixels
         occ_severity: GuardSeverity | None = None
@@ -352,6 +366,7 @@ def check_scene_runtime(
             style,
             strict_bounds=False,
             strict_perspective=False,
+            strict_joints=False,
         )
     except SceneCompositionError as exc:
         violations.append(_violation(file_path, "scene-error", str(exc)))

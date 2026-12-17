@@ -2,19 +2,30 @@
 
 from __future__ import annotations
 
+import itertools
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from typing import Final, Literal
 
 import numpy as np
 from numpy.typing import NDArray
 
-from pixelforge.core.surface_maps import SurfaceMaps
+from pixelforge.core.surface_maps import MirrorSource, MirrorYSource, SurfaceMaps
 from pixelforge.core.types import TRANSPARENT_INDEX, LightingAngle
 
 DitherPattern = Literal["bayer2", "bayer4", "checker"]
 DitherMask = Literal["all", "opaque"]
-MirrorSource = Literal["left", "right"]
+RegionSpec = Literal["all", "last"]
+EdgeDirection = Literal["top", "bottom", "left", "right", "top_left"]
+
+
+class Select:
+    """Symbolic region selectors for post-draw surface operations."""
+
+    ALL: Final[RegionSpec] = "all"
+    LAST: Final[RegionSpec] = "last"
+
 
 _BAYER_2X2: Final[NDArray[np.float64]] = (np.array([[0, 2], [3, 1]], dtype=np.float64) + 0.5) / 4.0
 _BAYER_4X4: Final[NDArray[np.float64]] = (
@@ -91,6 +102,10 @@ class IndexedSurface:
     height: int
     data: NDArray[np.uint8]
     _maps: SurfaceMaps | None
+    _last_bounds: tuple[int, int, int, int] | None
+    _last_patch: NDArray[np.bool_] | None
+    _capture_depth: int
+    _capture_mask: NDArray[np.bool_] | None
 
     def __init__(
         self,
@@ -123,6 +138,73 @@ class IndexedSurface:
             self._maps = SurfaceMaps(w, h)
         else:
             self._maps = None
+        self._last_bounds = None
+        self._last_patch = None
+        self._capture_depth = 0
+        self._capture_mask = None
+
+    @property
+    def last_bounds(self) -> tuple[int, int, int, int] | None:
+        """Bounding box `(x, y, w, h)` of the last modified region, or `None`."""
+        return self._last_bounds
+
+    @property
+    def last_mask(self) -> NDArray[np.bool_] | None:
+        """Full `(height, width)` boolean mask of the last modified region, or `None`."""
+        if self._last_bounds is None:
+            return None
+        bx, by, bw, bh = self._last_bounds
+        mask = np.zeros((self.height, self.width), dtype=bool)
+        if self._last_patch is None:
+            mask[by : by + bh, bx : bx + bw] = True
+        else:
+            mask[by : by + bh, bx : bx + bw] = self._last_patch
+        return mask
+
+    @contextmanager
+    def capture_last_op(self) -> Generator[None]:
+        """Group nested pixel writes into a single `last_bounds` / `last_mask` region."""
+        if self._capture_depth == 0:
+            self._capture_mask = np.zeros((self.height, self.width), dtype=bool)
+        self._capture_depth += 1
+        try:
+            yield
+        finally:
+            self._capture_depth -= 1
+            if self._capture_depth == 0 and self._capture_mask is not None:
+                self._set_last_from_full_mask(self._capture_mask)
+                self._capture_mask = None
+
+    def _set_last_from_full_mask(self, full_mask: NDArray[np.bool_]) -> None:
+        ys, xs = np.nonzero(full_mask)
+        if len(xs) == 0:
+            return
+        x0, x1 = int(xs.min()), int(xs.max()) + 1
+        y0, y1 = int(ys.min()), int(ys.max()) + 1
+        self._last_bounds = (x0, y0, x1 - x0, y1 - y0)
+        self._last_patch = full_mask[y0:y1, x0:x1].copy()
+
+    def _record_last_rect(self, x0: int, y0: int, w: int, h: int) -> None:
+        if w <= 0 or h <= 0:
+            return
+        if self._capture_depth > 0 and self._capture_mask is not None:
+            self._capture_mask[y0 : y0 + h, x0 : x0 + w] = True
+            return
+        self._last_bounds = (x0, y0, w, h)
+        self._last_patch = None
+
+    def _record_last_patch(self, x0: int, y0: int, patch: NDArray[np.bool_]) -> None:
+        if self._capture_depth > 0 and self._capture_mask is not None:
+            ph, pw = patch.shape
+            self._capture_mask[y0 : y0 + ph, x0 : x0 + pw] |= patch
+            return
+        ys, xs = np.nonzero(patch)
+        if len(xs) == 0:
+            return
+        px0, px1 = int(xs.min()), int(xs.max()) + 1
+        py0, py1 = int(ys.min()), int(ys.max()) + 1
+        self._last_bounds = (x0 + px0, y0 + py0, px1 - px0, py1 - py0)
+        self._last_patch = patch[py0:py1, px0:px1].copy()
 
     @property
     def maps(self) -> SurfaceMaps | None:
@@ -159,6 +241,7 @@ class IndexedSurface:
         self.data[iy, ix] = c
         if self._maps is not None:
             self._maps.write_pixel(ix, iy, erase=(c == TRANSPARENT_INDEX))
+        self._record_last_rect(ix, iy, 1, 1)
 
     def erase(self, x: int | float, y: int | float) -> None:
         """Clear a single pixel to `TRANSPARENT_INDEX`."""
@@ -190,6 +273,7 @@ class IndexedSurface:
         self.data[y, start : end + 1] = color
         if self._maps is not None:
             self._maps.write_span(start, end, y, erase=(color == TRANSPARENT_INDEX))
+        self._record_last_rect(start, y, end - start + 1, 1)
 
     def rect(
         self,
@@ -219,17 +303,19 @@ class IndexedSurface:
                 self.data[y0:y1, x0:x1] = c
                 if self._maps is not None:
                     self._maps.write_rect(x0, y0, x1, y1, erase=(c == TRANSPARENT_INDEX))
+                self._record_last_rect(x0, y0, x1 - x0, y1 - y0)
             return
 
-        x_end = ix + iw - 1
-        y_end = iy + ih - 1
-        self._hspan(ix, x_end, iy, c)
-        if y_end != iy:
-            self._hspan(ix, x_end, y_end, c)
-        for py in range(iy + 1, y_end):
-            self.put(ix, py, c)
-            if x_end != ix:
-                self.put(x_end, py, c)
+        with self.capture_last_op():
+            x_end = ix + iw - 1
+            y_end = iy + ih - 1
+            self._hspan(ix, x_end, iy, c)
+            if y_end != iy:
+                self._hspan(ix, x_end, y_end, c)
+            for py in range(iy + 1, y_end):
+                self.put(ix, py, c)
+                if x_end != ix:
+                    self.put(x_end, py, c)
 
     def rounded_rect(
         self,
@@ -256,10 +342,11 @@ class IndexedSurface:
             self.rect(ix, iy, iw, ih, c, fill=fill)
             return
 
-        if fill:
-            self._fill_rounded_rect(ix, iy, iw, ih, r, c)
-        else:
-            self._stroke_rounded_rect(ix, iy, iw, ih, r, c)
+        with self.capture_last_op():
+            if fill:
+                self._fill_rounded_rect(ix, iy, iw, ih, r, c)
+            else:
+                self._stroke_rounded_rect(ix, iy, iw, ih, r, c)
 
     def _fill_rounded_rect(self, ix: int, iy: int, iw: int, ih: int, r: int, c: int) -> None:
         x_end = ix + iw - 1
@@ -333,20 +420,22 @@ class IndexedSurface:
         sy = 1 if iy0 < iy1 else -1
         err = dx + dy
 
-        while True:
-            if 0 <= ix0 < w and 0 <= iy0 < h:
-                data[iy0, ix0] = c
-                if self._maps is not None:
-                    self._maps.write_pixel(ix0, iy0, erase=(c == TRANSPARENT_INDEX))
-            if ix0 == ix1 and iy0 == iy1:
-                break
-            e2 = 2 * err
-            if e2 >= dy:
-                err += dy
-                ix0 += sx
-            if e2 <= dx:
-                err += dx
-                iy0 += sy
+        with self.capture_last_op():
+            while True:
+                if 0 <= ix0 < w and 0 <= iy0 < h:
+                    data[iy0, ix0] = c
+                    if self._maps is not None:
+                        self._maps.write_pixel(ix0, iy0, erase=(c == TRANSPARENT_INDEX))
+                    self._record_last_rect(ix0, iy0, 1, 1)
+                if ix0 == ix1 and iy0 == iy1:
+                    break
+                e2 = 2 * err
+                if e2 >= dy:
+                    err += dy
+                    ix0 += sx
+                if e2 <= dx:
+                    err += dx
+                    iy0 += sy
 
     def circle(
         self,
@@ -368,23 +457,24 @@ class IndexedSurface:
             self.put(icx, icy, c)
             return
 
-        x = r
-        y = 0
-        err = 1 - r
-        while x >= y:
-            if fill:
-                self._hspan(icx - x, icx + x, icy + y, c)
-                self._hspan(icx - x, icx + x, icy - y, c)
-                self._hspan(icx - y, icx + y, icy + x, c)
-                self._hspan(icx - y, icx + y, icy - x, c)
-            else:
-                self._plot_octants(icx, icy, x, y, c)
-            y += 1
-            if err < 0:
-                err += 2 * y + 1
-            else:
-                x -= 1
-                err += 2 * (y - x) + 1
+        with self.capture_last_op():
+            x = r
+            y = 0
+            err = 1 - r
+            while x >= y:
+                if fill:
+                    self._hspan(icx - x, icx + x, icy + y, c)
+                    self._hspan(icx - x, icx + x, icy - y, c)
+                    self._hspan(icx - y, icx + y, icy + x, c)
+                    self._hspan(icx - y, icx + y, icy - x, c)
+                else:
+                    self._plot_octants(icx, icy, x, y, c)
+                y += 1
+                if err < 0:
+                    err += 2 * y + 1
+                else:
+                    x -= 1
+                    err += 2 * (y - x) + 1
 
     def _plot_octants(self, cx: int, cy: int, x: int, y: int, color: int) -> None:
         for px, py in (
@@ -424,38 +514,39 @@ class IndexedSurface:
             self.line(icx - irx, icy, icx + irx, icy, c)
             return
 
-        rx2 = irx * irx
-        ry2 = iry * iry
-        two_rx2 = 2 * rx2
-        two_ry2 = 2 * ry2
+        with self.capture_last_op():
+            rx2 = irx * irx
+            ry2 = iry * iry
+            two_rx2 = 2 * rx2
+            two_ry2 = 2 * ry2
 
-        x = 0
-        y = iry
-        px = 0
-        py = two_rx2 * y
-        d1 = ry2 - (rx2 * iry) + (0.25 * rx2)
-        while px < py:
-            self._emit_ellipse_points(icx, icy, x, y, c, fill=fill)
-            x += 1
-            px += two_ry2
-            if d1 < 0:
-                d1 += ry2 + px
-            else:
+            x = 0
+            y = iry
+            px = 0
+            py = two_rx2 * y
+            d1 = ry2 - (rx2 * iry) + (0.25 * rx2)
+            while px < py:
+                self._emit_ellipse_points(icx, icy, x, y, c, fill=fill)
+                x += 1
+                px += two_ry2
+                if d1 < 0:
+                    d1 += ry2 + px
+                else:
+                    y -= 1
+                    py -= two_rx2
+                    d1 += ry2 + px - py
+
+            d2 = (ry2 * (x + 0.5) * (x + 0.5)) + (rx2 * (y - 1) * (y - 1)) - (rx2 * ry2)
+            while y >= 0:
+                self._emit_ellipse_points(icx, icy, x, y, c, fill=fill)
                 y -= 1
                 py -= two_rx2
-                d1 += ry2 + px - py
-
-        d2 = (ry2 * (x + 0.5) * (x + 0.5)) + (rx2 * (y - 1) * (y - 1)) - (rx2 * ry2)
-        while y >= 0:
-            self._emit_ellipse_points(icx, icy, x, y, c, fill=fill)
-            y -= 1
-            py -= two_rx2
-            if d2 > 0:
-                d2 += rx2 - py
-            else:
-                x += 1
-                px += two_rx2
-                d2 += rx2 - py + px
+                if d2 > 0:
+                    d2 += rx2 - py
+                else:
+                    x += 1
+                    px += two_rx2
+                    d2 += rx2 - py + px
 
     def _emit_ellipse_points(
         self,
@@ -497,26 +588,27 @@ class IndexedSurface:
             self.line(verts[0][0], verts[0][1], verts[1][0], verts[1][1], c)
             return
 
-        if fill:
-            min_y = max(0, min(vy for _, vy in verts))
-            max_y = min(self.height - 1, max(vy for _, vy in verts))
-            for y in range(min_y, max_y + 1):
-                xs: list[float] = []
-                for i in range(n):
-                    ax, ay = verts[i]
-                    bx, by = verts[(i + 1) % n]
-                    if (ay <= y < by) or (by <= y < ay):
-                        xs.append(ax + ((y - ay) * (bx - ax)) / (by - ay))
-                xs.sort()
-                for i in range(0, len(xs) - 1, 2):
-                    self._hspan(round(xs[i]), round(xs[i + 1]), y, c)
+        with self.capture_last_op():
+            if fill:
+                min_y = max(0, min(vy for _, vy in verts))
+                max_y = min(self.height - 1, max(vy for _, vy in verts))
+                for y in range(min_y, max_y + 1):
+                    xs: list[float] = []
+                    for i in range(n):
+                        ax, ay = verts[i]
+                        bx, by = verts[(i + 1) % n]
+                        if (ay <= y < by) or (by <= y < ay):
+                            xs.append(ax + ((y - ay) * (bx - ax)) / (by - ay))
+                    xs.sort()
+                    for i in range(0, len(xs) - 1, 2):
+                        self._hspan(round(xs[i]), round(xs[i + 1]), y, c)
 
-        # INVARIANT: Stroke perimeter edges after scanline fill so horizontal or thin edges
-        # are never dropped.
-        for i in range(n):
-            ax, ay = verts[i]
-            bx, by = verts[(i + 1) % n]
-            self.line(ax, ay, bx, by, c)
+            # INVARIANT: Stroke perimeter edges after scanline fill so horizontal or thin edges
+            # are never dropped.
+            for i in range(n):
+                ax, ay = verts[i]
+                bx, by = verts[(i + 1) % n]
+                self.line(ax, ay, bx, by, c)
 
     def quad(
         self,
@@ -543,24 +635,26 @@ class IndexedSurface:
         if target == replacement:
             return
 
-        stack: list[tuple[int, int]] = [(ix, iy)]
-        while stack:
-            sx, sy = stack.pop()
-            if int(self.data[sy, sx]) != target:
-                continue
+        with self.capture_last_op():
+            stack: list[tuple[int, int]] = [(ix, iy)]
+            while stack:
+                sx, sy = stack.pop()
+                if int(self.data[sy, sx]) != target:
+                    continue
 
-            lx = sx
-            while lx > 0 and int(self.data[sy, lx - 1]) == target:
-                lx -= 1
-            rx = sx
-            while rx < self.width - 1 and int(self.data[sy, rx + 1]) == target:
-                rx += 1
+                lx = sx
+                while lx > 0 and int(self.data[sy, lx - 1]) == target:
+                    lx -= 1
+                rx = sx
+                while rx < self.width - 1 and int(self.data[sy, rx + 1]) == target:
+                    rx += 1
 
-            self.data[sy, lx : rx + 1] = replacement
-            if self._maps is not None:
-                self._maps.write_span(lx, rx, sy, erase=(replacement == TRANSPARENT_INDEX))
-            self._scan_neighbor_row(lx, rx, sy - 1, target, stack)
-            self._scan_neighbor_row(lx, rx, sy + 1, target, stack)
+                self.data[sy, lx : rx + 1] = replacement
+                if self._maps is not None:
+                    self._maps.write_span(lx, rx, sy, erase=(replacement == TRANSPARENT_INDEX))
+                self._record_last_rect(lx, sy, rx - lx + 1, 1)
+                self._scan_neighbor_row(lx, rx, sy - 1, target, stack)
+                self._scan_neighbor_row(lx, rx, sy + 1, target, stack)
 
     def _scan_neighbor_row(
         self,
@@ -594,6 +688,7 @@ class IndexedSurface:
         pattern: DitherPattern = "bayer4",
         ratio: float = 0.5,
         mask: DitherMask = "all",
+        region: RegionSpec = "all",
     ) -> None:
         """Apply ordered Bayer 2x2/4x4 or checker dithering over a rectangular region."""
         ca = _normalize_index(color_a) if color_a is not None else None
@@ -609,20 +704,31 @@ class IndexedSurface:
         if x0 >= x1 or y0 >= y1:
             return
 
+        last_full: NDArray[np.bool_] | None = None
+        if region == "last":
+            last_full = self.last_mask
+            if last_full is None:
+                return
+        elif region != "all":
+            msg = f"Unsupported region selector: {region!r}"
+            raise ValueError(msg)
+
         select_b = compute_dither_selection(x0, y0, x1, y1, pattern=pattern, ratio=ratio)
 
-        region = self.data[y0:y1, x0:x1]
-        active = (region != TRANSPARENT_INDEX) if mask == "opaque" else np.ones_like(region, bool)
+        patch = self.data[y0:y1, x0:x1]
+        active = (patch != TRANSPARENT_INDEX) if mask == "opaque" else np.ones_like(patch, bool)
+        if last_full is not None:
+            active &= last_full[y0:y1, x0:x1]
         if cb is not None:
             mask_b = active & select_b
-            region[mask_b] = cb
+            patch[mask_b] = cb
             if self._maps is not None:
                 self._maps.write_region_mask(
                     x0, y0, x1, y1, mask_b, erase=(cb == TRANSPARENT_INDEX)
                 )
         if ca is not None:
             mask_a = active & ~select_b
-            region[mask_a] = ca
+            patch[mask_a] = ca
             if self._maps is not None:
                 self._maps.write_region_mask(
                     x0, y0, x1, y1, mask_a, erase=(ca == TRANSPARENT_INDEX)
@@ -636,15 +742,34 @@ class IndexedSurface:
         color_map: Mapping[str, int],
     ) -> None:
         """Stamp an ASCII sprite grid onto the surface at `(x, y)`."""
-        ox = int(x)
-        oy = int(y)
-        for row_idx, line in enumerate(grid):
-            for col_idx, ch in enumerate(line):
-                if ch in (".", " "):
-                    continue
-                idx = color_map.get(ch)
-                if idx is not None and idx != TRANSPARENT_INDEX:
-                    self.put(ox + col_idx, oy + row_idx, idx)
+        with self.capture_last_op():
+            ox = int(x)
+            oy = int(y)
+            for row_idx, line in enumerate(grid):
+                for col_idx, ch in enumerate(line):
+                    if ch in (".", " "):
+                        continue
+                    idx = color_map.get(ch)
+                    if idx is not None and idx != TRANSPARENT_INDEX:
+                        self.put(ox + col_idx, oy + row_idx, idx)
+
+    def _overlap_bounds(
+        self,
+        src: IndexedSurface,
+        dx: int | float,
+        dy: int | float,
+    ) -> tuple[int, int, int, int, int, int] | None:
+        ox = int(dx)
+        oy = int(dy)
+        sx0 = max(0, -ox)
+        sy0 = max(0, -oy)
+        tx0 = max(0, ox)
+        ty0 = max(0, oy)
+        copy_w = min(src.width - sx0, self.width - tx0)
+        copy_h = min(src.height - sy0, self.height - ty0)
+        if copy_w <= 0 or copy_h <= 0:
+            return None
+        return sx0, sy0, tx0, ty0, copy_w, copy_h
 
     def blit_layer(
         self,
@@ -655,21 +780,16 @@ class IndexedSurface:
         z_offset: float = 0.0,
     ) -> None:
         """Composite non-transparent pixels from `src` onto this surface at `(dx, dy)`."""
-        ox = int(dx)
-        oy = int(dy)
-        sx0 = max(0, -ox)
-        sy0 = max(0, -oy)
-        tx0 = max(0, ox)
-        ty0 = max(0, oy)
-        copy_w = min(src.width - sx0, self.width - tx0)
-        copy_h = min(src.height - sy0, self.height - ty0)
-        if copy_w <= 0 or copy_h <= 0:
+        bounds = self._overlap_bounds(src, dx, dy)
+        if bounds is None:
             return
+        sx0, sy0, tx0, ty0, copy_w, copy_h = bounds
 
         src_patch = src.data[sy0 : sy0 + copy_h, sx0 : sx0 + copy_w]
         dst_patch = self.data[ty0 : ty0 + copy_h, tx0 : tx0 + copy_w]
         opaque = src_patch != TRANSPARENT_INDEX
         dst_patch[opaque] = src_patch[opaque]
+        self._record_last_patch(tx0, ty0, opaque)
         if self._maps is not None and src._maps is not None:
             self._maps.blit(
                 src._maps,
@@ -682,6 +802,57 @@ class IndexedSurface:
                 copy_h,
                 z_offset=z_offset,
             )
+
+    def blit_under(
+        self,
+        src: IndexedSurface,
+        dx: int | float = 0,
+        dy: int | float = 0,
+        *,
+        z_offset: float = 0.0,
+    ) -> None:
+        """Composite non-transparent pixels from `src` only where destination is transparent."""
+        bounds = self._overlap_bounds(src, dx, dy)
+        if bounds is None:
+            return
+        sx0, sy0, tx0, ty0, copy_w, copy_h = bounds
+
+        src_patch = src.data[sy0 : sy0 + copy_h, sx0 : sx0 + copy_w]
+        dst_patch = self.data[ty0 : ty0 + copy_h, tx0 : tx0 + copy_w]
+        write_mask = (src_patch != TRANSPARENT_INDEX) & (dst_patch == TRANSPARENT_INDEX)
+        dst_patch[write_mask] = src_patch[write_mask]
+        self._record_last_patch(tx0, ty0, write_mask)
+        if self._maps is not None and src._maps is not None:
+            self._maps.blit(
+                src._maps,
+                write_mask,
+                sx0,
+                sy0,
+                tx0,
+                ty0,
+                copy_w,
+                copy_h,
+                z_offset=z_offset,
+            )
+
+    def subtract_layer(
+        self,
+        src: IndexedSurface,
+        dx: int | float = 0,
+        dy: int | float = 0,
+    ) -> None:
+        """Clear destination pixels and surface maps where `src` is opaque."""
+        bounds = self._overlap_bounds(src, dx, dy)
+        if bounds is None:
+            return
+        sx0, sy0, tx0, ty0, copy_w, copy_h = bounds
+
+        src_patch = src.data[sy0 : sy0 + copy_h, sx0 : sx0 + copy_w]
+        dst_patch = self.data[ty0 : ty0 + copy_h, tx0 : tx0 + copy_w]
+        opaque = src_patch != TRANSPARENT_INDEX
+        dst_patch[opaque] = TRANSPARENT_INDEX
+        if self._maps is not None:
+            self._maps.write_region_mask(tx0, ty0, tx0 + copy_w, ty0 + copy_h, opaque, erase=True)
 
     def mirror_x(self, source: MirrorSource = "left") -> None:
         """Mirror one horizontal half of the surface onto the opposite half."""
@@ -697,6 +868,21 @@ class IndexedSurface:
             raise ValueError(msg)
         if self._maps is not None:
             self._maps.mirror_x(source)
+
+    def mirror_y(self, source: MirrorYSource = "top") -> None:
+        """Mirror one vertical half of the surface onto the opposite half."""
+        half = self.height // 2
+        if half <= 0:
+            return
+        if source == "top":
+            self.data[self.height - half :, :] = self.data[half - 1 :: -1, :]
+        elif source == "bottom":
+            self.data[:half, :] = self.data[self.height - 1 : self.height - half - 1 : -1, :]
+        else:
+            msg = f"Invalid mirror source: {source!r}"
+            raise ValueError(msg)
+        if self._maps is not None:
+            self._maps.mirror_y(source)
 
     def flip_x(self) -> None:
         """Flip the entire surface horizontally in-place."""
@@ -769,25 +955,36 @@ class IndexedSurface:
         *,
         bounds: tuple[int, int, int, int] | None = None,
         ignore_colors: Sequence[int] | None = None,
+        region: RegionSpec = "all",
     ) -> None:
         """Outline outer alpha boundaries and optional interior material seams."""
         c_outer = _normalize_index(outer_color)
         c_inner = _normalize_index(inner_color) if inner_color is not None else None
 
-        region = np.ones((self.height, self.width), dtype=bool)
+        bounds_mask = np.ones((self.height, self.width), dtype=bool)
         if bounds is not None:
             bx, by, bw, bh = bounds
             x0 = max(0, int(bx))
             y0 = max(0, int(by))
             x1 = min(self.width, int(bx) + int(bw))
             y1 = min(self.height, int(by) + int(bh))
-            region.fill(False)
+            bounds_mask.fill(False)
             if x0 < x1 and y0 < y1:
-                region[y0:y1, x0:x1] = True
+                bounds_mask[y0:y1, x0:x1] = True
+
+        active_region = bounds_mask
+        if region == "last":
+            last_full = self.last_mask
+            if last_full is None:
+                return
+            active_region = bounds_mask & last_full
+        elif region != "all":
+            msg = f"Unsupported region selector: {region!r}"
+            raise ValueError(msg)
 
         snapshot = self.data.copy()
         opaque = snapshot != TRANSPARENT_INDEX
-        active = opaque & region
+        active = opaque & active_region
         if ignore_colors is not None:
             ignored = np.isin(snapshot, [_normalize_index(c) for c in ignore_colors])
             active = active & (~ignored)
@@ -799,7 +996,7 @@ class IndexedSurface:
         right = padded[1:-1, 2:]
 
         # INVARIANT: Outer silhouette writes only onto transparent pixels.
-        outer_mask = (~opaque) & region & (above | below | left | right)
+        outer_mask = (~opaque) & bounds_mask & (above | below | left | right)
         self.data[outer_mask] = c_outer
         if self._maps is not None:
             self._maps.write_global_mask(outer_mask, erase=(c_outer == TRANSPARENT_INDEX))
@@ -835,6 +1032,83 @@ class IndexedSurface:
             self.data[below_empty] = c_bot
         if c_top is not None:
             self.data[above_empty] = c_top
+
+    def edge_filter(
+        self,
+        direction: EdgeDirection,
+        color: int,
+        *,
+        bounds: tuple[int, int, int, int] | None = None,
+        only_colors: Sequence[int] | None = None,
+        region: RegionSpec = "all",
+    ) -> int:
+        """Recolor exposed opaque edge pixels facing `direction` and return pixel count."""
+        c = _normalize_index(color)
+        opaque, above, below, left, right = self._cardinal_opaque_masks()
+        if direction == "top":
+            edge_mask = opaque & (~above)
+        elif direction == "bottom":
+            edge_mask = opaque & (~below)
+        elif direction == "left":
+            edge_mask = opaque & (~left)
+        elif direction == "right":
+            edge_mask = opaque & (~right)
+        elif direction == "top_left":
+            edge_mask = opaque & ((~above) | (~left))
+        else:
+            msg = f"Unsupported edge direction: {direction!r}"
+            raise ValueError(msg)
+
+        if bounds is not None:
+            bx, by, bw, bh = bounds
+            x0 = max(0, int(bx))
+            y0 = max(0, int(by))
+            x1 = min(self.width, int(bx) + int(bw))
+            y1 = min(self.height, int(by) + int(bh))
+            bmask = np.zeros((self.height, self.width), dtype=bool)
+            if x0 < x1 and y0 < y1:
+                bmask[y0:y1, x0:x1] = True
+            edge_mask &= bmask
+
+        if region == "last":
+            last_full = self.last_mask
+            if last_full is None:
+                return 0
+            edge_mask &= last_full
+        elif region != "all":
+            msg = f"Unsupported region selector: {region!r}"
+            raise ValueError(msg)
+
+        if only_colors is not None:
+            allowed = np.isin(
+                self.data,
+                np.array([_normalize_index(col) for col in only_colors], dtype=np.uint8),
+            )
+            edge_mask &= allowed
+
+        count = int(np.count_nonzero(edge_mask))
+        if count == 0:
+            return 0
+        self.data[edge_mask] = c
+        return count
+
+    def rim_light(
+        self,
+        color: int,
+        *,
+        direction: EdgeDirection = "top_left",
+        bounds: tuple[int, int, int, int] | None = None,
+        only_colors: Sequence[int] | None = None,
+        region: RegionSpec = "all",
+    ) -> int:
+        """Apply a directional 1px rim highlight along exposed silhouette edges."""
+        return self.edge_filter(
+            direction,
+            color,
+            bounds=bounds,
+            only_colors=only_colors,
+            region=region,
+        )
 
     def bevel_rect(
         self,
@@ -916,6 +1190,7 @@ class IndexedSurface:
         dither: bool = False,
         preserve_outline: bool = True,
         outline_color: int | None = None,
+        region: RegionSpec = "all",
     ) -> int:
         """Directionally shade opaque pixels across `ramp` (dark-to-light) by `lighting_angle`."""
         if not ramp:
@@ -936,6 +1211,14 @@ class IndexedSurface:
 
         patch = self.data[y0:y1, x0:x1]
         eligible = patch != TRANSPARENT_INDEX
+        if region == "last":
+            last_full = self.last_mask
+            if last_full is None:
+                return 0
+            eligible &= last_full[y0:y1, x0:x1]
+        elif region != "all":
+            msg = f"Unsupported region selector: {region!r}"
+            raise ValueError(msg)
         if only_colors is not None:
             allowed = np.isin(
                 patch,
@@ -1041,8 +1324,9 @@ class IndexedSurface:
                 else:
                     break
 
-        for px, py in thinned:
-            self.put(px, py, color)
+        with self.capture_last_op():
+            for px, py in thinned:
+                self.put(px, py, color)
 
     def bezier(
         self,
@@ -1069,26 +1353,7 @@ class IndexedSurface:
             )
             return
 
-        ctrl = [(float(p[0]), float(p[1])) for p in points]
-        if steps is None:
-            chord = sum(
-                math.hypot(ctrl[i + 1][0] - ctrl[i][0], ctrl[i + 1][1] - ctrl[i][1])
-                for i in range(n - 1)
-            )
-            n_steps = max(8, math.ceil(chord * 3.0))
-        else:
-            n_steps = max(1, int(steps))
-
-        sampled: list[tuple[int, int]] = []
-        for i in range(n_steps + 1):
-            t = i / n_steps
-            work = list(ctrl)
-            for k in range(1, n):
-                for j in range(n - k):
-                    x = work[j][0] + (work[j + 1][0] - work[j][0]) * t
-                    y = work[j][1] + (work[j + 1][1] - work[j][1]) * t
-                    work[j] = (x, y)
-            sampled.append((round(work[0][0]), round(work[0][1])))
+        sampled = _sample_bezier_points(points, steps=steps)
         self._draw_curve_points(sampled, c)
 
     def arc(
@@ -1181,6 +1446,7 @@ class IndexedSurface:
             self._maps.write_region_mask(
                 bx0, by0, bx1, by1, write_mask, erase=(c == TRANSPARENT_INDEX)
             )
+        self._record_last_patch(bx0, by0, write_mask)
 
     def cleanup_jaggies(
         self,
@@ -1236,6 +1502,154 @@ class IndexedSurface:
                         self._maps.write_pixel(px, py, erase=True)
                     removed += 1
         return removed
+
+    def dilate(self, radius: int = 1, color: int | None = None) -> int:
+        """Morphologically expand opaque pixels by `radius` and return newly filled count."""
+        r = int(radius)
+        if r <= 0:
+            return 0
+        snapshot = self.data.copy()
+        opaque = snapshot != TRANSPARENT_INDEX
+        if not np.any(opaque):
+            return 0
+
+        padded = np.pad(opaque, r, mode="constant", constant_values=False)
+        data_pad = np.pad(snapshot, r, mode="constant", constant_values=TRANSPARENT_INDEX)
+        h, w = self.height, self.width
+        expanded = np.zeros((h, w), dtype=bool)
+        best_dist = np.full((h, w), r * r + 1, dtype=np.int32)
+        nearest_color = snapshot.copy()
+        offsets = sorted(
+            (dy * dy + dx * dx, dy, dx)
+            for dy in range(-r, r + 1)
+            for dx in range(-r, r + 1)
+            if 0 < dy * dy + dx * dx <= r * r
+        )
+        for d2, dy, dx in offsets:
+            sy = r + dy
+            sx = r + dx
+            shifted_op = padded[sy : sy + h, sx : sx + w]
+            expanded |= shifted_op
+            if color is None:
+                take = (~opaque) & shifted_op & (d2 < best_dist)
+                if np.any(take):
+                    best_dist[take] = d2
+                    nearest_color[take] = data_pad[sy : sy + h, sx : sx + w][take]
+
+        added = expanded & (~opaque)
+        count = int(np.count_nonzero(added))
+        if count == 0:
+            return 0
+        if color is not None:
+            c = _normalize_index(color)
+            self.data[added] = c
+            if self._maps is not None:
+                self._maps.write_global_mask(added, erase=(c == TRANSPARENT_INDEX))
+        else:
+            self.data[added] = nearest_color[added]
+            if self._maps is not None:
+                self._maps.write_global_mask(added, erase=False)
+        return count
+
+    def erode(self, radius: int = 1) -> int:
+        """Morphologically shrink opaque pixels by `radius` and return cleared count."""
+        r = int(radius)
+        if r <= 0:
+            return 0
+        opaque = self.data != TRANSPARENT_INDEX
+        if not np.any(opaque):
+            return 0
+
+        h, w = self.height, self.width
+        padded = np.pad(opaque, r, mode="constant", constant_values=False)
+        surviving = opaque.copy()
+        for dy in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                if 0 < dy * dy + dx * dx <= r * r:
+                    surviving &= padded[r + dy : r + dy + h, r + dx : r + dx + w]
+
+        removed = opaque & (~surviving)
+        count = int(np.count_nonzero(removed))
+        if count == 0:
+            return 0
+        self.data[removed] = TRANSPARENT_INDEX
+        if self._maps is not None:
+            self._maps.write_global_mask(removed, erase=True)
+        return count
+
+    def sweep(
+        self,
+        points: Sequence[tuple[int | float, int | float]],
+        radius: int,
+        color: int,
+        *,
+        bezier: bool = False,
+        steps: int | None = None,
+        shade: int | None = None,
+        highlight: int | None = None,
+        outline: int | None = None,
+    ) -> None:
+        """Sweep a circular cross-section of `radius` along a polyline or Bezier curve."""
+        if not points or radius < 0:
+            return
+        c = _normalize_index(color)
+        c_shade = _normalize_index(shade) if shade is not None else None
+        c_hi = _normalize_index(highlight) if highlight is not None else None
+        c_out = _normalize_index(outline) if outline is not None else None
+
+        if bezier and len(points) >= 3:
+            path: list[tuple[int, int]] = _sample_bezier_points(points, steps=steps)
+        else:
+            path = [(round(p[0]), round(p[1])) for p in points]
+
+        tmp = IndexedSurface(self.width, self.height, track_maps=self.has_maps)
+        if self._maps is not None and tmp._maps is not None:
+            tmp._maps.active_normal = self._maps.active_normal
+            tmp._maps.active_height = self._maps.active_height
+            tmp._maps.height_plane = self._maps.height_plane
+
+        if len(path) == 1:
+            tmp.circle(path[0][0], path[0][1], radius, c, fill=True)
+        else:
+            for p0, p1 in itertools.pairwise(path):
+                tmp.capsule(p0[0], p0[1], p1[0], p1[1], radius, c, fill=True)
+
+        if c_hi is not None or c_shade is not None:
+            tmp.edge_mask(top_color=c_hi, bottom_color=c_shade)
+        if c_out is not None:
+            tmp.auto_outline(c_out)
+
+        self.blit_layer(tmp, 0, 0)
+
+
+def _sample_bezier_points(
+    points: Sequence[tuple[int | float, int | float]],
+    *,
+    steps: int | None = None,
+) -> list[tuple[int, int]]:
+    """Discretize a Bezier control polygon into integer `(x, y)` samples via de Casteljau."""
+    n = len(points)
+    ctrl = [(float(p[0]), float(p[1])) for p in points]
+    if steps is None:
+        chord = sum(
+            math.hypot(ctrl[i + 1][0] - ctrl[i][0], ctrl[i + 1][1] - ctrl[i][1])
+            for i in range(n - 1)
+        )
+        n_steps = max(8, math.ceil(chord * 3.0))
+    else:
+        n_steps = max(1, int(steps))
+
+    sampled: list[tuple[int, int]] = []
+    for i in range(n_steps + 1):
+        t = i / n_steps
+        work = list(ctrl)
+        for k in range(1, n):
+            for j in range(n - k):
+                x = work[j][0] + (work[j + 1][0] - work[j][0]) * t
+                y = work[j][1] + (work[j + 1][1] - work[j][1]) * t
+                work[j] = (x, y)
+        sampled.append((round(work[0][0]), round(work[0][1])))
+    return sampled
 
 
 def orphan_pixel_mask(surface: IndexedSurface) -> NDArray[np.bool_]:
