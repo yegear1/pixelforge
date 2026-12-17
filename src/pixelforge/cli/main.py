@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -1333,8 +1334,27 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run the pixelforge CLI and return a process exit code."""
+def _silence_broken_stdout() -> None:
+    """Redirect broken stdout fd to devnull so interpreter-exit flush stays silent."""
+    try:
+        sys.stdout.flush()
+        return
+    except BrokenPipeError:
+        pass
+    try:
+        fd = sys.stdout.fileno()
+    except AttributeError, OSError, ValueError:
+        return
+    # INVARIANT: Redirect broken stdout fd to devnull so at-exit flush stays silent.
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(devnull, fd)
+    finally:
+        os.close(devnull)
+
+
+def _dispatch(argv: Sequence[str] | None = None) -> int:
+    """Parse CLI arguments and dispatch to the matching subcommand handler."""
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.command is None:
@@ -1379,6 +1399,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     parser.print_help()
     return 2
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the pixelforge CLI and return a process exit code."""
+    try:
+        rc = _dispatch(argv)
+        sys.stdout.flush()
+        return rc
+    except BrokenPipeError:
+        _silence_broken_stdout()
+        return 0
 
 
 if __name__ == "__main__":
