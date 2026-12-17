@@ -231,3 +231,26 @@ def test_cli_render_normals_and_height(tmp_path: Path) -> None:
     write_export_bundle(bundle, tmp_path / "dist2")
     assert (tmp_path / "dist2" / "sprites" / "single_prop_default_normal.png").is_file()
     assert (tmp_path / "dist2" / "sprites" / "single_prop_default_height.png").is_file()
+
+
+def test_surface_maps_mirror_y_and_subtract_clear() -> None:
+    """Verify `mirror_y` negates `ny` and `subtract_layer` clears normal/height maps."""
+    from pixelforge.core.surface import IndexedSurface
+    from pixelforge.core.surface_maps import NORMAL_FLAT, NORMAL_ISO_TOP
+    from pixelforge.core.types import TRANSPARENT_INDEX
+
+    surf = IndexedSurface(4, 4, track_maps=True)
+    assert surf.maps is not None
+    with surf.maps.normal_scope(NORMAL_ISO_TOP), surf.maps.height_scope(5.0):
+        surf.put(1, 0, 1)
+    surf.mirror_y("top")
+    assert surf.get(1, 3) == 1
+    assert np.allclose(surf.maps.normals[3, 1], (0.0, -NORMAL_ISO_TOP[1], NORMAL_ISO_TOP[2]))
+    assert float(surf.maps.height_data[3, 1]) == 5.0
+
+    cut = IndexedSurface(2, 2, track_maps=True)
+    cut.put(1, 1, 2)
+    surf.subtract_layer(cut, 0, 2)
+    assert surf.get(1, 3) == TRANSPARENT_INDEX
+    assert np.allclose(surf.maps.normals[3, 1], NORMAL_FLAT)
+    assert float(surf.maps.height_data[3, 1]) == 0.0

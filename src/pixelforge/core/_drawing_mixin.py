@@ -24,6 +24,7 @@ from pixelforge.core.surface import (
     DitherPattern,
     IndexedSurface,
     MirrorSource,
+    MirrorYSource,
 )
 from pixelforge.core.surface_maps import Normal3D
 from pixelforge.core.types import (
@@ -288,6 +289,10 @@ class DrawingMixin:
     def mirror_x(self, source: MirrorSource = "left") -> None:
         """Mirror one horizontal half of the active surface onto the other."""
         self.surface.mirror_x(source)
+
+    def mirror_y(self, source: MirrorYSource = "top") -> None:
+        """Mirror one vertical half of the active surface onto the other."""
+        self.surface.mirror_y(source)
 
     def flip_x(self) -> None:
         """Flip the active surface horizontally."""

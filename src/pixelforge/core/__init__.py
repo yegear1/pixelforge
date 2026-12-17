@@ -7,6 +7,7 @@ from pixelforge.core.builder import (
     Layer,
     LayerClip,
     LayerDiagnostic,
+    LayerMode,
     LayerSemanticSpan,
     ScatterMask,
     SelOutSpec,
@@ -60,6 +61,7 @@ from pixelforge.core.surface import (
     DitherPattern,
     IndexedSurface,
     MirrorSource,
+    MirrorYSource,
 )
 from pixelforge.core.tilemap import (
     BLOB47_MASKS,
@@ -155,10 +157,12 @@ __all__ = [
     "Layer",
     "LayerClip",
     "LayerDiagnostic",
+    "LayerMode",
     "LayerRole",
     "LayerSemanticSpan",
     "LightingAngle",
     "MirrorSource",
+    "MirrorYSource",
     "NineSliceMargins",
     "PaletteColor",
     "PaletteFlag",

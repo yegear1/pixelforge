@@ -354,3 +354,56 @@ def test_layer_clip_opaque_prevents_bleed() -> None:
     assert a.layer_diagnostics[0].opaque_bbox == (4, 4, 6, 6)
     assert a.captured_layers[1].pixel_count == 16
     assert a.captured_layers[1].opaque_bbox == (4, 4, 4, 4)
+
+
+def test_layer_modes_and_mirror_y() -> None:
+    """Verify `LayerMode` (`add`, `subtract`, `intersect`, `under`, `private`) and `mirror_y`."""
+    style = _make_test_style()
+    spec = AssetSpec(
+        id="layer_modes",
+        style_id="test-homelab",
+        width=16,
+        height=16,
+        perspective="side",
+        states=("idle",),
+    )
+    a = Asset(spec, style, track_maps=True)
+
+    with pytest.raises(ValueError, match="Unsupported layer mode"):
+        a.layer("bad", mode="nope")  # type: ignore[arg-type]
+
+    a.rect(4, 4, 8, 8, 1)
+
+    # mode="under" paints behind existing pixels
+    with a.layer("bg", mode="under") as bg:
+        bg.rect(2, 2, 12, 12, 2)
+    assert a.get(2, 2) == 2
+    assert a.get(4, 4) == 1
+
+    # mode="intersect" alpha-locks to parent's opaque region
+    with a.layer("hl", mode="intersect") as hl:
+        hl.rect(0, 0, 6, 6, 3)
+    assert a.get(0, 0) == TRANSPARENT_INDEX
+    assert a.get(2, 2) == 3
+
+    # mode="subtract" carves out parent pixels
+    with a.layer("cut", offset=(4, 4), size=(4, 4), mode="subtract") as cut:
+        cut.rect(0, 0, 4, 4, 1)
+    assert a.get(4, 4) == TRANSPARENT_INDEX
+    assert a.get(7, 7) == TRANSPARENT_INDEX
+    assert a.get(8, 8) == 1
+
+    # mode="private" executes isolated without compositing onto parent
+    with a.layer("scratch", mode="private") as scratch:
+        scratch.rect(0, 0, 16, 16, 4)
+        assert scratch.get(0, 0) == 4
+    assert a.get(0, 0) == TRANSPARENT_INDEX
+
+    # mirror_y on layer and via DrawingMixin
+    with a.layer("sym", offset=(0, 0), size=(4, 6), mirror_y=True) as sym:
+        sym.put(1, 0, 5)
+    assert a.get(1, 5) == 5
+
+    a.put(15, 0, 6)
+    a.mirror_y("top")
+    assert a.get(15, 15) == 6

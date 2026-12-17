@@ -347,3 +347,39 @@ def test_selective_outline_outer_and_interior_seams() -> None:
     a.selective_outline(a.pal["COCOA_OUTLINE"], a.pal["ESPRESSO"])
     assert a.get(1, 4) == a.pal["COCOA_OUTLINE"]
     assert a.get(6, 4) == a.pal["ESPRESSO"]
+
+
+def test_surface_subtract_under_and_mirror_y() -> None:
+    """Verify `subtract_layer`, `blit_under`, and `mirror_y` pixel + map semantics."""
+    dst = IndexedSurface(8, 8, track_maps=True)
+    dst.rect(2, 2, 4, 4, 1, fill=True)
+
+    # blit_under writes only where destination is transparent
+    under = IndexedSurface(8, 8, track_maps=True)
+    under.rect(1, 1, 6, 6, 2, fill=True)
+    dst.blit_under(under, 0, 0)
+    assert dst.get(1, 1) == 2
+    assert dst.get(2, 2) == 1  # existing pixel preserved
+
+    # subtract_layer clears opaque sub-layer pixels and resets maps
+    cut = IndexedSurface(4, 4, track_maps=True)
+    cut.rect(0, 0, 2, 2, 5, fill=True)
+    dst.subtract_layer(cut, 2, 2)
+    assert dst.get(2, 2) == TRANSPARENT_INDEX
+    assert dst.get(3, 3) == TRANSPARENT_INDEX
+    assert dst.get(4, 4) == 1
+    assert dst.maps is not None
+    assert float(dst.maps.height_data[2, 2]) == 0.0
+
+    # mirror_y mirrors top onto bottom and bottom onto top
+    sym = IndexedSurface(4, 6)
+    sym.put(1, 0, 7)
+    sym.put(2, 1, 8)
+    sym.mirror_y("top")
+    assert sym.get(1, 5) == 7
+    assert sym.get(2, 4) == 8
+
+    sym_b = IndexedSurface(4, 6)
+    sym_b.put(1, 5, 9)
+    sym_b.mirror_y("bottom")
+    assert sym_b.get(1, 0) == 9

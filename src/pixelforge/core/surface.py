@@ -9,12 +9,11 @@ from typing import Final, Literal
 import numpy as np
 from numpy.typing import NDArray
 
-from pixelforge.core.surface_maps import SurfaceMaps
+from pixelforge.core.surface_maps import MirrorSource, MirrorYSource, SurfaceMaps
 from pixelforge.core.types import TRANSPARENT_INDEX, LightingAngle
 
 DitherPattern = Literal["bayer2", "bayer4", "checker"]
 DitherMask = Literal["all", "opaque"]
-MirrorSource = Literal["left", "right"]
 
 _BAYER_2X2: Final[NDArray[np.float64]] = (np.array([[0, 2], [3, 1]], dtype=np.float64) + 0.5) / 4.0
 _BAYER_4X4: Final[NDArray[np.float64]] = (
@@ -646,15 +645,12 @@ class IndexedSurface:
                 if idx is not None and idx != TRANSPARENT_INDEX:
                     self.put(ox + col_idx, oy + row_idx, idx)
 
-    def blit_layer(
+    def _overlap_bounds(
         self,
         src: IndexedSurface,
-        dx: int | float = 0,
-        dy: int | float = 0,
-        *,
-        z_offset: float = 0.0,
-    ) -> None:
-        """Composite non-transparent pixels from `src` onto this surface at `(dx, dy)`."""
+        dx: int | float,
+        dy: int | float,
+    ) -> tuple[int, int, int, int, int, int] | None:
         ox = int(dx)
         oy = int(dy)
         sx0 = max(0, -ox)
@@ -664,7 +660,22 @@ class IndexedSurface:
         copy_w = min(src.width - sx0, self.width - tx0)
         copy_h = min(src.height - sy0, self.height - ty0)
         if copy_w <= 0 or copy_h <= 0:
+            return None
+        return sx0, sy0, tx0, ty0, copy_w, copy_h
+
+    def blit_layer(
+        self,
+        src: IndexedSurface,
+        dx: int | float = 0,
+        dy: int | float = 0,
+        *,
+        z_offset: float = 0.0,
+    ) -> None:
+        """Composite non-transparent pixels from `src` onto this surface at `(dx, dy)`."""
+        bounds = self._overlap_bounds(src, dx, dy)
+        if bounds is None:
             return
+        sx0, sy0, tx0, ty0, copy_w, copy_h = bounds
 
         src_patch = src.data[sy0 : sy0 + copy_h, sx0 : sx0 + copy_w]
         dst_patch = self.data[ty0 : ty0 + copy_h, tx0 : tx0 + copy_w]
@@ -683,6 +694,56 @@ class IndexedSurface:
                 z_offset=z_offset,
             )
 
+    def blit_under(
+        self,
+        src: IndexedSurface,
+        dx: int | float = 0,
+        dy: int | float = 0,
+        *,
+        z_offset: float = 0.0,
+    ) -> None:
+        """Composite non-transparent pixels from `src` only where destination is transparent."""
+        bounds = self._overlap_bounds(src, dx, dy)
+        if bounds is None:
+            return
+        sx0, sy0, tx0, ty0, copy_w, copy_h = bounds
+
+        src_patch = src.data[sy0 : sy0 + copy_h, sx0 : sx0 + copy_w]
+        dst_patch = self.data[ty0 : ty0 + copy_h, tx0 : tx0 + copy_w]
+        write_mask = (src_patch != TRANSPARENT_INDEX) & (dst_patch == TRANSPARENT_INDEX)
+        dst_patch[write_mask] = src_patch[write_mask]
+        if self._maps is not None and src._maps is not None:
+            self._maps.blit(
+                src._maps,
+                write_mask,
+                sx0,
+                sy0,
+                tx0,
+                ty0,
+                copy_w,
+                copy_h,
+                z_offset=z_offset,
+            )
+
+    def subtract_layer(
+        self,
+        src: IndexedSurface,
+        dx: int | float = 0,
+        dy: int | float = 0,
+    ) -> None:
+        """Clear destination pixels and surface maps where `src` is opaque."""
+        bounds = self._overlap_bounds(src, dx, dy)
+        if bounds is None:
+            return
+        sx0, sy0, tx0, ty0, copy_w, copy_h = bounds
+
+        src_patch = src.data[sy0 : sy0 + copy_h, sx0 : sx0 + copy_w]
+        dst_patch = self.data[ty0 : ty0 + copy_h, tx0 : tx0 + copy_w]
+        opaque = src_patch != TRANSPARENT_INDEX
+        dst_patch[opaque] = TRANSPARENT_INDEX
+        if self._maps is not None:
+            self._maps.write_region_mask(tx0, ty0, tx0 + copy_w, ty0 + copy_h, opaque, erase=True)
+
     def mirror_x(self, source: MirrorSource = "left") -> None:
         """Mirror one horizontal half of the surface onto the opposite half."""
         half = self.width // 2
@@ -697,6 +758,21 @@ class IndexedSurface:
             raise ValueError(msg)
         if self._maps is not None:
             self._maps.mirror_x(source)
+
+    def mirror_y(self, source: MirrorYSource = "top") -> None:
+        """Mirror one vertical half of the surface onto the opposite half."""
+        half = self.height // 2
+        if half <= 0:
+            return
+        if source == "top":
+            self.data[self.height - half :, :] = self.data[half - 1 :: -1, :]
+        elif source == "bottom":
+            self.data[:half, :] = self.data[self.height - 1 : self.height - half - 1 : -1, :]
+        else:
+            msg = f"Invalid mirror source: {source!r}"
+            raise ValueError(msg)
+        if self._maps is not None:
+            self._maps.mirror_y(source)
 
     def flip_x(self) -> None:
         """Flip the entire surface horizontally in-place."""
