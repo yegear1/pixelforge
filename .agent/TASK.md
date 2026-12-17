@@ -8,13 +8,25 @@
 
 ## Active Task
 
-_No active task queued. Track N (`[76.1]`–`[82.1]`) is complete._
+### `[83.2]` `only_colors` parity on `dither()`
+- [ ] Add `only_colors` parameter parity to `dither()` in `src/pixelforge/core/` (matching `rect()`/`fill()` semantics)
+- [ ] Add unit tests and sync `inspect api` / docs if applicable
+- [ ] Run full validation gates (`ruff`, `pyright`, `pytest`, `pixelforge check --strict-craft --strict-orphans`) and commit atomically
+
+---
+
+## Backlog (Queued)
+
+- `[83.3]` First-class `kind="illustration"` contract in `AssetSpec` (+ ADR)
+- `[83.4]` Non-destructive `--preview-scale` flag in `pixelforge render`
 
 ---
 
 ## Completed Tasks Log
 
 _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
+
+- `[83.1]` Graceful `BrokenPipeError` handling in the CLI (`1edc7b4`)
 
 - `[82.1]` Sync `inspect api`, Documentation & Pilot Verification (`1bc78ed`)
 
