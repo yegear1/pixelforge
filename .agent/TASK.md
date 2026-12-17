@@ -8,10 +8,7 @@
 
 ## Active Task
 
-### `[83.4]` Non-destructive `--preview-scale` flag in `pixelforge render`
-- [ ] Add non-destructive `--preview-scale` option to `pixelforge render` without altering `manifest.json` / `1×` asset output dimensions
-- [ ] Add CLI and export tests covering `--preview-scale`
-- [ ] Run full validation gates (`ruff`, `pyright`, `pytest`, `pixelforge check --strict-craft --strict-orphans`) and commit atomically
+_None currently queued._
 
 ---
 
@@ -24,6 +21,8 @@ _None currently queued._
 ## Completed Tasks Log
 
 _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
+
+- `[83.4]` Non-destructive `--preview-scale` flag in `pixelforge render` (`eb11d4e`)
 
 - `[83.3]` First-class `kind="illustration"` contract in `AssetSpec` (+ ADR) (`6a5ffa2`)
 
