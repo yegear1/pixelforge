@@ -1058,7 +1058,7 @@ def build_parser() -> argparse.ArgumentParser:
     critic_p.add_argument("--variant", default=None, help="Optional StylePack variant name")
     critic_p.add_argument(
         "--category",
-        choices=("character", "iso_prop", "scene", "ui_tilemap", "ui_hud"),
+        choices=("character", "iso_prop", "illustration", "scene", "ui_tilemap", "ui_hud"),
         default=None,
         help="Optional critic rubric category override (default: auto-detect)",
     )

@@ -412,9 +412,10 @@ def check_asset_craft(
 
     is_atlas = spec.font is not None or spec.tilemap is not None
     is_nine_slice = spec.nine_slice is not None
+    is_illustration = spec.kind == "illustration"
     for frame in frames:
         label = f"({frame.state!r}, frame={frame.frame})"
-        if not is_atlas and not is_nine_slice:
+        if not is_atlas and not is_nine_slice and not is_illustration:
             violations.extend(
                 _check_jaggies(
                     frame.surface.data,
@@ -424,7 +425,7 @@ def check_asset_craft(
                     severity=severity,
                 )
             )
-        if not is_atlas:
+        if not is_atlas and not is_illustration:
             violations.extend(
                 _check_shading_and_lighting(
                     frame.surface.data,
@@ -436,7 +437,7 @@ def check_asset_craft(
                     severity=severity,
                 )
             )
-        if spec.font is None and not is_nine_slice:
+        if spec.font is None and not is_nine_slice and not is_illustration:
             violations.extend(
                 _check_silhouette_contrast(
                     frame.surface.data,

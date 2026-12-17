@@ -171,3 +171,32 @@ def test_frame_events_emit_frame_metadata_and_affect_digest(tmp_path: Path) -> N
     assert work_frames[0]["events"] == ["beep"]
     assert work_frames[1]["events"] == ["spark"]
     assert "events" not in parsed["spark_bot"]["frameMetadata"]["idle"][0]
+
+
+def test_export_bundle_propagates_illustration_kind(tmp_path: Path) -> None:
+    style = _make_style()
+    spec = AssetSpec(
+        id="concert_poster",
+        style_id="test-style",
+        kind="illustration",
+        width=8,
+        height=8,
+        perspective="front-2.5d",
+    )
+
+    def render(a: Asset) -> None:
+        a.rect(0, 0, 8, 8, a.pal.CHASSIS)
+
+    bundle = export_asset_bundle(LoadedAsset(SPEC=spec, render=render), style)
+    assert bundle.manifest.kind == "illustration"
+
+    sprite_bundle = export_asset_bundle(
+        LoadedAsset(SPEC=spec.model_copy(update={"kind": "sprite"}), render=render),
+        style,
+    )
+    assert sprite_bundle.manifest.kind == "sprite"
+    assert bundle.manifest.sha256 != sprite_bundle.manifest.sha256
+
+    manifest_path = write_export_bundle(bundle, tmp_path / "dist")
+    parsed = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert parsed["concert_poster"]["kind"] == "illustration"

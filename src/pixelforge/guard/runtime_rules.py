@@ -192,8 +192,9 @@ def _check_frame_invariants(
     violations.extend(_check_anchors_and_hitboxes(frame_a, spec.width, spec.height, file_path))
     violations.extend(_check_spatial_ergonomics(frame_a, file_path))
 
-    if spec.font is None:
-        # INVARIANT: Bitmap font atlases inherently contain isolated 1x1 dots (`.`, `i`, `:`, `!`).
+    if spec.font is None and spec.kind != "illustration":
+        # INVARIANT: Bitmap font atlases inherently contain isolated 1x1 dots (`.`, `i`, `:`, `!`),
+        # and full-bleed illustrations intentionally use 1x1 dither, highlight, and star pixels.
         orphans = find_orphan_pixel_coords(frame_a)
         if orphans:
             sample = ", ".join(f"({x},{y})" for x, y in orphans[:6])
@@ -210,7 +211,15 @@ def _check_frame_invariants(
                 )
             )
 
-    violations.extend(_check_advisory_diagnostics(frame_a, style, file_path=file_path, label=label))
+    violations.extend(
+        _check_advisory_diagnostics(
+            frame_a,
+            style,
+            file_path=file_path,
+            label=label,
+            allow_full_bleed=spec.kind == "illustration",
+        )
+    )
     return violations
 
 
@@ -276,6 +285,7 @@ def _check_advisory_diagnostics(
     *,
     file_path: str,
     label: str,
+    allow_full_bleed: bool = False,
 ) -> list[GuardViolation]:
     """Emit non-fatal advisory warnings for canvas coverage and emissive bleed."""
     violations: list[GuardViolation] = []
@@ -313,7 +323,7 @@ def _check_advisory_diagnostics(
                 severity="warning",
             )
         )
-    elif coverage_ratio > ADVISORY_MAX_COVERAGE_RATIO:
+    elif not allow_full_bleed and coverage_ratio > ADVISORY_MAX_COVERAGE_RATIO:
         violations.append(
             GuardViolation(
                 file=file_path,

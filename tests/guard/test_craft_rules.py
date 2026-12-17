@@ -7,7 +7,8 @@ from pathlib import Path
 from pixelforge.cli.main import main
 from pixelforge.core.builder import Asset
 from pixelforge.core.types import AssetSpec, PaletteColor, StylePack
-from pixelforge.export.bundle import LoadedAsset
+from pixelforge.export.bundle import LoadedAsset, render_asset_frames
+from pixelforge.guard.craft_rules import check_asset_craft
 from pixelforge.guard.runner import run_checks
 from pixelforge.guard.runtime_rules import check_asset_runtime
 
@@ -227,3 +228,35 @@ def render(a: Asset) -> None:
     assert not strict_report.passed
     assert strict_report.errors >= 1
     assert main(["check", "low_contrast", "--strict-craft", "--root", str(tmp_path)]) == 1
+
+
+def test_illustration_kind_skips_sprite_craft_rules_but_keeps_noop_and_anchors() -> None:
+    style = _craft_style()
+    spec = AssetSpec(
+        id="night_scene_portrait",
+        style_id="test-style",
+        kind="illustration",
+        width=16,
+        height=16,
+        perspective="front-2.5d",
+        states=("default", "blink"),
+    )
+
+    def render_ok(a: Asset) -> None:
+        # Dark full-bleed background (low contrast vs #0d1117)
+        a.rect(0, 0, 16, 16, 0)
+        if a.state == "blink":
+            a.rect(4, 4, 4, 2, 1)
+
+    loaded_ok = LoadedAsset(SPEC=spec, render=render_ok)
+    frames_ok = render_asset_frames(loaded_ok, style)
+    ok_violations = check_asset_craft(loaded_ok, frames_ok, style, strict_craft=True)
+    assert ok_violations == []
+
+    def render_noop(a: Asset) -> None:
+        a.rect(0, 0, 16, 16, 0)
+
+    loaded_noop = LoadedAsset(SPEC=spec, render=render_noop)
+    frames_noop = render_asset_frames(loaded_noop, style)
+    noop_violations = check_asset_craft(loaded_noop, frames_noop, style, strict_craft=True)
+    assert any(v.rule == "craft-noop-delta" and v.severity == "error" for v in noop_violations)

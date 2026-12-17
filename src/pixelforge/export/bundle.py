@@ -21,6 +21,7 @@ from pixelforge.core.semantics import derive_gameplay_semantics
 from pixelforge.core.surface import IndexedSurface
 from pixelforge.core.types import (
     AnchorPoint,
+    AssetKind,
     AssetSpec,
     BitmapFontSpec,
     GameplaySemantics,
@@ -126,6 +127,7 @@ class ExportedAssetManifestEntry(BaseModel):
 
     id: str
     styleId: str
+    kind: AssetKind = "sprite"
     perspective: str
     width: int
     height: int
@@ -281,6 +283,7 @@ def _compute_bundle_digest(
     header_payload = {
         "id": spec.id,
         "styleId": spec.style_id,
+        **({"kind": spec.kind} if spec.kind != "sprite" else {}),
         "perspective": spec.perspective,
         "width": spec.width,
         "height": spec.height,
@@ -678,6 +681,7 @@ def export_rendered_frames_bundle(
     manifest = ExportedAssetManifestEntry(
         id=spec.id,
         styleId=spec.style_id,
+        kind=spec.kind,
         perspective=spec.perspective,
         width=spec.width,
         height=spec.height,

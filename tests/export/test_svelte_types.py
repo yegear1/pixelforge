@@ -58,6 +58,7 @@ def test_generate_svelte_manifest_dts_contains_strict_unions() -> None:
     assert "readonly frameMetadata?:" in dts
     assert "readonly events?: readonly TEvent[];" in dts
     assert "PixelForgeAssetEvent<K extends PixelForgeAssetId>" in dts
+    assert 'readonly kind: "sprite";' in dts
     assert "readonly semantics: PixelForgeGameplaySemantics;" in dts
     assert "export interface PixelForgeGameplaySemantics {" in dts
     assert "readonly sheet: string;" in dts

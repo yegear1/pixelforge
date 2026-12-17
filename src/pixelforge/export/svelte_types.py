@@ -79,6 +79,7 @@ def _render_asset_interface(entry: ExportedAssetManifestEntry, type_name: str) -
         f"export interface {type_name}ManifestEntry {{",
         f"  readonly id: {_ts_literal(entry.id)};",
         f"  readonly styleId: {_ts_literal(entry.styleId)};",
+        f"  readonly kind: {_ts_literal(entry.kind)};",
         f"  readonly perspective: {_ts_literal(entry.perspective)};",
         f"  readonly width: {entry.width};",
         f"  readonly height: {entry.height};",
