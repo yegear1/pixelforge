@@ -22,7 +22,6 @@ from pixelforge.export.bundle import (
     export_rendered_frames_bundle,
 )
 from pixelforge.export.scene_models import (
-    DepthSortMode,
     MountedPropPlacement,
     SceneCompositionError,
     SceneCompositionResult,
@@ -145,31 +144,88 @@ class _StagedPlacement:
     in_bounds: bool
     clipped_pixels: int
     canvas_mask: NDArray[np.bool_]
+    joint_match: bool = True
+    joint_detail: str | None = None
 
 
-def _order_mounts(
+def _validate_joint_compatibility(
+    mount: SceneMountSpec,
+    parent_anchor: AnchorPoint,
+    child_anchor: AnchorPoint | None,
+) -> tuple[bool, str | None]:
+    if child_anchor is None:
+        return True, None
+    reasons: list[str] = []
+    if (
+        parent_anchor.kind is not None
+        and child_anchor.kind is not None
+        and parent_anchor.kind != child_anchor.kind
+    ):
+        reasons.append(
+            f"kind {parent_anchor.kind!r} != prop {mount.prop_id!r} kind {child_anchor.kind!r}"
+        )
+    if (
+        parent_anchor.dir is not None
+        and child_anchor.dir is not None
+        and (
+            parent_anchor.dir[0] != -child_anchor.dir[0]
+            or parent_anchor.dir[1] != -child_anchor.dir[1]
+        )
+    ):
+        reasons.append(
+            f"dir {parent_anchor.dir} is not opposed to prop {mount.prop_id!r} "
+            f"dir {child_anchor.dir}"
+        )
+    if not reasons:
+        return True, None
+    return False, f"Joint mismatch at {mount.anchor!r}: {'; '.join(reasons)}"
+
+
+def _mount_dependency_indices(
     mounts: tuple[SceneMountSpec, ...],
     parent_anchors: tuple[AnchorPoint, ...],
-    parent_id: str,
-    depth_sort: DepthSortMode,
-) -> list[tuple[SceneMountSpec, AnchorPoint]]:
-    # INVARIANT: Sort mounts deterministically before blitting so painter's-algorithm
-    # compositing and occlusion checks never depend on dict order. `iso_y` sorts by
-    # (z_index, anchor_y + offset_y, decl_index) for back-to-front isometric layering.
-    resolved_anchors = [
-        _resolve_anchor_point(parent_anchors, m.anchor, owner_id=parent_id) for m in mounts
-    ]
-    if depth_sort == "iso_y":
-        ordered = sorted(
-            enumerate(zip(mounts, resolved_anchors, strict=True)),
-            key=lambda item: (item[1][0].z_index, item[1][1].y + item[1][0].offset_y, item[0]),
-        )
-    else:
-        ordered = sorted(
-            enumerate(zip(mounts, resolved_anchors, strict=True)),
-            key=lambda item: (item[1][0].z_index, item[0]),
-        )
-    return [pair for _, pair in ordered]
+) -> list[int | None]:
+    parent_names = {a.name for a in parent_anchors}
+    by_prop_id: dict[str, list[int]] = {}
+    for idx, mount in enumerate(mounts):
+        by_prop_id.setdefault(mount.prop_id, []).append(idx)
+
+    deps: list[int | None] = []
+    for idx, mount in enumerate(mounts):
+        if mount.anchor in parent_names or "." not in mount.anchor:
+            deps.append(None)
+            continue
+        owner_prop, _ = mount.anchor.split(".", 1)
+        candidates = by_prop_id.get(owner_prop)
+        if not candidates:
+            msg = f"Chained mount anchor {mount.anchor!r} references unmounted prop {owner_prop!r}"
+            raise SceneCompositionError(msg)
+        dep_idx = candidates[0]
+        if dep_idx == idx:
+            msg = f"Circular mount dependency detected: {mount.prop_id!r} -> {mount.anchor!r}"
+            raise SceneCompositionError(msg)
+        deps.append(dep_idx)
+    return deps
+
+
+def _detect_mount_cycles(mounts: tuple[SceneMountSpec, ...], deps: list[int | None]) -> None:
+    n = len(mounts)
+    state = [0] * n  # 0=unvisited, 1=visiting, 2=done
+    for start in range(n):
+        if state[start] != 0:
+            continue
+        cur: int | None = start
+        path: list[int] = []
+        while cur is not None and state[cur] == 0:
+            state[cur] = 1
+            path.append(cur)
+            cur = deps[cur]
+        if cur is not None and state[cur] == 1:
+            m = mounts[cur]
+            msg = f"Circular mount dependency detected involving {m.prop_id!r} -> {m.anchor!r}"
+            raise SceneCompositionError(msg)
+        for node in path:
+            state[node] = 2
 
 
 def _validate_mounted_prop(
@@ -216,6 +272,7 @@ def _blit_mounted_prop(
     *,
     strict_bounds: bool,
     strict_perspective: bool,
+    strict_joints: bool = False,
     track_maps: bool = False,
 ) -> tuple[
     _StagedPlacement,
@@ -242,6 +299,7 @@ def _blit_mounted_prop(
         track_maps=track_maps,
     )
 
+    child_anchor: AnchorPoint | None = None
     if mount.prop_anchor is not None:
         child_anchor = _resolve_anchor_point(
             prop_rendered.anchors,
@@ -252,6 +310,16 @@ def _blit_mounted_prop(
     else:
         align_x = prop_rendered.surface.width // 2
         align_y = prop_rendered.surface.height - 1
+
+    joint_match, joint_detail = _validate_joint_compatibility(
+        mount,
+        parent_anchor,
+        child_anchor,
+    )
+    if not joint_match and joint_detail is not None:
+        if strict_joints:
+            raise SceneCompositionError(joint_detail)
+        warnings.append(joint_detail)
 
     dest_x = parent_anchor.x - align_x + mount.offset_x
     dest_y = parent_anchor.y - align_y + mount.offset_y
@@ -296,6 +364,8 @@ def _blit_mounted_prop(
         in_bounds=in_bounds,
         clipped_pixels=clipped_pixels,
         canvas_mask=canvas_mask,
+        joint_match=joint_match,
+        joint_detail=joint_detail,
     )
     shifted_anchors = tuple(
         AnchorPoint(
@@ -375,6 +445,8 @@ def _finalize_placements(
                 clipped_pixels=entry.clipped_pixels,
                 occluded_by=tuple(occluded_by),
                 occluded_pixels=occluded_pixels,
+                joint_match=entry.joint_match,
+                joint_detail=entry.joint_detail,
             )
         )
 
@@ -389,6 +461,7 @@ def compose_scene(
     *,
     strict_bounds: bool = False,
     strict_perspective: bool = False,
+    strict_joints: bool | None = None,
     track_maps: bool = False,
 ) -> SceneCompositionResult:
     """Deterministically compose child prop assets onto a parent scene's declared anchors."""
@@ -402,6 +475,7 @@ def compose_scene(
         )
         raise SceneCompositionError(msg)
 
+    eff_strict_joints = spec.strict_joints if strict_joints is None else strict_joints
     parent_state = spec.parent_state or parent.SPEC.states[0]
     parent_rendered = _render_single_frame(
         parent,
@@ -412,16 +486,38 @@ def compose_scene(
         track_maps=track_maps,
     )
     composite = parent_rendered.surface.clone()
-    ordered_mounts = _order_mounts(
-        spec.mounts, parent_rendered.anchors, parent.SPEC.id, spec.depth_sort
-    )
+    deps = _mount_dependency_indices(spec.mounts, parent_rendered.anchors)
+    _detect_mount_cycles(spec.mounts, deps)
 
     staged: list[_StagedPlacement] = []
     warnings: list[str] = []
     semantic_anchors: list[AnchorPoint] = list(parent_rendered.anchors)
     semantic_hitboxes: list[HitboxRect] = list(parent_rendered.hitboxes)
     layer_spans: list[LayerSemanticSpan] = list(parent_rendered.layer_spans)
-    for mount, parent_anchor in ordered_mounts:
+
+    placed: set[int] = set()
+    # INVARIANT: Priority-based topological scheduling guarantees chained mounts (`prop.anchor`)
+    # resolve only after their owner prop is placed while preserving deterministic depth_sort.
+    while len(placed) < len(spec.mounts):
+        ready: list[tuple[tuple[int, int, int], int, SceneMountSpec, AnchorPoint]] = []
+        avail_tuple = tuple(semantic_anchors)
+        for idx, mount in enumerate(spec.mounts):
+            if idx in placed:
+                continue
+            dep = deps[idx]
+            if dep is not None and dep not in placed:
+                continue
+            owner_id = mount.anchor.split(".", 1)[0] if dep is not None else parent.SPEC.id
+            anchor_pt = _resolve_anchor_point(avail_tuple, mount.anchor, owner_id=owner_id)
+            sort_key = (
+                (mount.z_index, anchor_pt.y + mount.offset_y, idx)
+                if spec.depth_sort == "iso_y"
+                else (mount.z_index, 0, idx)
+            )
+            ready.append((sort_key, idx, mount, anchor_pt))
+        ready.sort(key=lambda item: item[0])
+        _, chosen_idx, mount, parent_anchor = ready[0]
+        placed.add(chosen_idx)
         entry, prop_warnings, prop_anchors, prop_hitboxes, prop_spans = _blit_mounted_prop(
             composite,
             parent.SPEC,
@@ -433,6 +529,7 @@ def compose_scene(
             spec.variant,
             strict_bounds=strict_bounds,
             strict_perspective=strict_perspective,
+            strict_joints=eff_strict_joints,
             track_maps=track_maps,
         )
         staged.append(entry)
@@ -509,6 +606,7 @@ def compose_scene_results(
     variant: str | None = None,
     strict_bounds: bool | None = None,
     strict_perspective: bool | None = None,
+    strict_joints: bool | None = None,
     track_maps: bool = False,
 ) -> tuple[AssetSpec, tuple[SceneCompositionResult, ...], tuple[str, ...]]:
     """Synchronously compose all `(state, frame)` pairs and return scene results."""
@@ -518,6 +616,7 @@ def compose_scene_results(
     eff_strict_perspective = (
         scene_spec.strict_perspective if strict_perspective is None else strict_perspective
     )
+    eff_strict_joints = scene_spec.strict_joints if strict_joints is None else strict_joints
     results: list[SceneCompositionResult] = []
     seen_warnings: dict[str, None] = {}
 
@@ -544,6 +643,7 @@ def compose_scene_results(
                 mounts=sync_mounts,
                 variant=effective_variant,
                 depth_sort=scene_spec.depth_sort,
+                strict_joints=eff_strict_joints,
             )
             res = compose_scene(
                 parent,
@@ -552,6 +652,7 @@ def compose_scene_results(
                 comp_spec,
                 strict_bounds=eff_strict_bounds,
                 strict_perspective=eff_strict_perspective,
+                strict_joints=eff_strict_joints,
                 track_maps=track_maps,
             )
             for warning in res.warnings:

@@ -60,6 +60,7 @@ class SceneCompositionSpec(BaseModel):
     mounts: tuple[SceneMountSpec, ...] = ()
     variant: str | None = None
     depth_sort: DepthSortMode = "z_index"
+    strict_joints: bool = False
 
 
 class SceneSpec(BaseModel):
@@ -79,6 +80,7 @@ class SceneSpec(BaseModel):
     variant: str | None = None
     strict_bounds: bool = False
     strict_perspective: bool = False
+    strict_joints: bool = False
 
 
 @runtime_checkable
@@ -119,6 +121,8 @@ class MountedPropPlacement(BaseModel):
     occluded_by: tuple[str, ...]
     occluded_pixels: int
     opaque_pixels: int = 0
+    joint_match: bool = True
+    joint_detail: str | None = None
 
 
 @dataclass(frozen=True)

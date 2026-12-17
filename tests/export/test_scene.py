@@ -521,3 +521,122 @@ def test_homelab_desk_scene_module_compiles_cleanly() -> None:
     assert bundle.manifest.semantics is not None
     assert bundle.manifest.semantics.collision_grid.columns > 0
     assert bundle.manifest.semantics.walkable_mask.rows > 0
+
+
+def test_chained_mounts_topological_order_cycles_and_joints() -> None:
+    """Verify `prop.anchor` chaining, cycle detection, and typed `kind`/`dir` joint checks."""
+    style = _test_style()
+
+    def _render_room(a: Asset) -> None:
+        a.rect(0, 0, 48, 48, a.pal.WALL)
+        a.anchor("desk_slot", 24, 30, kind="floor", dir=(0, -1))
+
+    def _render_desk(a: Asset) -> None:
+        a.rect(0, 0, 16, 16, a.pal.INK)
+        a.anchor("foot", 8, 15, kind="floor", dir=(0, 1))
+        a.anchor("mug_slot", 8, 4, kind="surface", dir=(0, -1))
+
+    def _render_mug(a: Asset) -> None:
+        a.rect(0, 0, 4, 4, a.pal.ACCENT)
+        a.anchor("base", 2, 3, kind="surface", dir=(0, 1))
+
+    room = LoadedAsset(
+        SPEC=AssetSpec(
+            id="room", style_id="test-style", width=48, height=48, perspective="iso-2:1"
+        ),
+        render=_render_room,
+    )
+    desk = LoadedAsset(
+        SPEC=AssetSpec(
+            id="desk", style_id="test-style", width=16, height=16, perspective="iso-2:1"
+        ),
+        render=_render_desk,
+    )
+    mug = LoadedAsset(
+        SPEC=AssetSpec(id="mug", style_id="test-style", width=4, height=4, perspective="iso-2:1"),
+        render=_render_mug,
+    )
+    props = {"desk": desk, "mug": mug}
+
+    # Declare mug BEFORE desk to verify topological ordering resolves desk.mug_slot first!
+    comp = SceneCompositionSpec(
+        parent_id="room",
+        mounts=(
+            SceneMountSpec(prop_id="mug", anchor="desk.mug_slot", prop_anchor="base"),
+            SceneMountSpec(prop_id="desk", anchor="desk_slot", prop_anchor="foot"),
+        ),
+        strict_joints=True,
+    )
+    res = compose_scene(room, props, style, comp)
+    assert [p.prop_id for p in res.placements] == ["desk", "mug"]
+    # desk at (24-8, 30-15) = (16, 15); desk.mug_slot at (24, 19); mug at (24-2, 19-3) = (22, 16)
+    assert res.placements[1].dest_x == 22
+    assert res.placements[1].dest_y == 16
+    assert res.surface.get(23, 17) == style.palette[2].index
+
+    # Unmounted prop reference fails cleanly
+    with pytest.raises(SceneCompositionError, match="unmounted prop"):
+        compose_scene(
+            room,
+            props,
+            style,
+            SceneCompositionSpec(
+                parent_id="room",
+                mounts=(SceneMountSpec(prop_id="mug", anchor="desk.mug_slot"),),
+            ),
+        )
+
+    # Circular dependency detected
+    with pytest.raises(SceneCompositionError, match="Circular mount dependency"):
+        compose_scene(
+            room,
+            props,
+            style,
+            SceneCompositionSpec(
+                parent_id="room",
+                mounts=(
+                    SceneMountSpec(prop_id="desk", anchor="mug.base"),
+                    SceneMountSpec(prop_id="mug", anchor="desk.mug_slot"),
+                ),
+            ),
+        )
+
+    # Mismatched joint kind/dir: warning when strict_joints=False, error when strict_joints=True
+    def _render_bad_mug(a: Asset) -> None:
+        a.rect(0, 0, 4, 4, a.pal.ACCENT)
+        a.anchor("base", 2, 3, kind="wall", dir=(0, -1))
+
+    bad_mug = LoadedAsset(
+        SPEC=AssetSpec(id="mug", style_id="test-style", width=4, height=4, perspective="iso-2:1"),
+        render=_render_bad_mug,
+    )
+    warn_res = compose_scene(
+        room,
+        {"desk": desk, "mug": bad_mug},
+        style,
+        SceneCompositionSpec(
+            parent_id="room",
+            mounts=(
+                SceneMountSpec(prop_id="desk", anchor="desk_slot", prop_anchor="foot"),
+                SceneMountSpec(prop_id="mug", anchor="desk.mug_slot", prop_anchor="base"),
+            ),
+            strict_joints=False,
+        ),
+    )
+    assert any("Joint mismatch" in w for w in warn_res.warnings)
+    assert not warn_res.placements[1].joint_match
+
+    with pytest.raises(SceneCompositionError, match="Joint mismatch"):
+        compose_scene(
+            room,
+            {"desk": desk, "mug": bad_mug},
+            style,
+            SceneCompositionSpec(
+                parent_id="room",
+                mounts=(
+                    SceneMountSpec(prop_id="desk", anchor="desk_slot", prop_anchor="foot"),
+                    SceneMountSpec(prop_id="mug", anchor="desk.mug_slot", prop_anchor="base"),
+                ),
+                strict_joints=True,
+            ),
+        )

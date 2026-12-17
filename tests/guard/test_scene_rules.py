@@ -596,3 +596,59 @@ def test_scene_door_obstruction_warning() -> None:
     assert len(obstructions) == 1
     assert obstructions[0].severity == "warning"
     assert "door_clearance_main" in obstructions[0].detail
+
+
+def test_scene_guard_strict_joints_and_chained_mounts() -> None:
+    """Verify `scene-joint` guard severity (`strict_joints`) and chained mounts in `check`."""
+    style = _sample_style()
+    parent_spec = AssetSpec(
+        id="parent_room",
+        style_id="test-style",
+        perspective="iso-2:1",
+        width=40,
+        height=40,
+        states=("idle",),
+        frames=1,
+        fps=4,
+    )
+
+    def render_parent(a: Asset) -> None:
+        a.rect(0, 0, 40, 40, 1)
+        a.anchor("floor_slot", 20, 24, kind="floor", dir=(0, -1))
+
+    parent = LoadedAsset(SPEC=parent_spec, render=render_parent)
+
+    def _render_bad_lamp(a: Asset) -> None:
+        a.rect(0, 0, 8, 8, 2)
+        a.anchor("foot", 4, 7, kind="ceiling", dir=(0, -1))
+
+    bad_prop = LoadedAsset(
+        SPEC=AssetSpec(
+            id="lamp",
+            style_id="test-style",
+            perspective="iso-2:1",
+            width=8,
+            height=8,
+            states=("idle",),
+            frames=1,
+            fps=4,
+        ),
+        render=_render_bad_lamp,
+    )
+
+    warn_scene = SceneSpec(
+        id="joint_warn_scene",
+        parent_id="parent_room",
+        mounts=(SceneMountSpec(prop_id="lamp", anchor="floor_slot", prop_anchor="foot"),),
+        strict_joints=False,
+    )
+    warn_violations = check_scene_runtime(warn_scene, parent, {"lamp": bad_prop}, style)
+    joint_warns = [v for v in warn_violations if v.rule == "scene-joint"]
+    assert len(joint_warns) == 1
+    assert joint_warns[0].severity == "warning"
+
+    err_scene = warn_scene.model_copy(update={"strict_joints": True})
+    err_violations = check_scene_runtime(err_scene, parent, {"lamp": bad_prop}, style)
+    joint_errs = [v for v in err_violations if v.rule == "scene-joint"]
+    assert len(joint_errs) == 1
+    assert joint_errs[0].severity == "error"
