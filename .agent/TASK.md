@@ -8,15 +8,17 @@
 
 ## Active Task
 
-### `[80.1]` Morphology (`dilate` / `erode`) & Discrete 2D `sweep` Along Curves
-- [ ] `src/pixelforge/core/surface.py` & `_drawing_mixin.py`: `dilate(radius, color=...)`, `erode(radius)`, and `sweep(points, radius, color, *, shade=..., highlight=..., outline=...)` along polylines / discretized `bezier` paths with integer-grid determinism and `SurfaceMaps` propagation.
-- [ ] Tests: `tests/core/test_surface.py`, `tests/export/test_surface_maps.py`.
+### `[81.1]` Chained Mounts (`prop.anchor`) & Typed `Joint` Validation (`kind`/`dir`) in `.scene.py`
+- [ ] `src/pixelforge/export/scene_models.py`, `scene_compose.py`, `src/pixelforge/guard/scene_rules.py`: allow `SceneMountSpec.anchor` to reference anchors emitted by previously mounted props (e.g. `desk.mug_slot`) with topological ordering and cycle detection, plus optional/strict `kind` and `dir` compatibility checks (`strict_joints: bool` on `SceneSpec`).
+- [ ] Tests: `tests/export/test_scene.py`, `tests/guard/test_scene_rules.py`.
 
 ---
 
 ## Completed Tasks Log
 
 _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
+
+- `[80.1]` Morphology (`dilate` / `erode`) & Discrete 2D `sweep` Along Curves (`11c909e`)
 
 - `[79.1]` Region & Edge Selectors (`last_mask` / `Select.LAST` & directional `edge_filter` / `rim_light`) (`00580aa`)
 
@@ -106,7 +108,6 @@ _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
 ## Backlog (Upcoming, in priority order)
 
 ### Track N — `build123d` Compositional Geometry & Assembly Parity
-- [ ] `[81.1]` Chained Mounts (`prop.anchor`) & Typed `Joint` Validation (`kind`/`dir`) in `.scene.py`
 - [ ] `[82.1]` Sync `inspect api`, Documentation & Pilot Verification
 
 ### Track M — Cozy Isometric Dioramas, Curved Cutaways & Chibi Poses
