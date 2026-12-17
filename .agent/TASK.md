@@ -8,16 +8,15 @@
 
 ## Active Task
 
-### `[83.2]` `only_colors` parity on `dither()`
-- [ ] Add `only_colors` parameter parity to `dither()` in `src/pixelforge/core/` (matching `rect()`/`fill()` semantics)
-- [ ] Add unit tests and sync `inspect api` / docs if applicable
+### `[83.3]` First-class `kind="illustration"` contract in `AssetSpec` (+ ADR)
+- [ ] Record architectural decision in `docs/adr/decisions.md` defining `kind="illustration"` semantics and guard/export rules
+- [ ] Add `kind` contract to `AssetSpec` and wire guard/export checks + tests
 - [ ] Run full validation gates (`ruff`, `pyright`, `pytest`, `pixelforge check --strict-craft --strict-orphans`) and commit atomically
 
 ---
 
 ## Backlog (Queued)
 
-- `[83.3]` First-class `kind="illustration"` contract in `AssetSpec` (+ ADR)
 - `[83.4]` Non-destructive `--preview-scale` flag in `pixelforge render`
 
 ---
@@ -25,6 +24,8 @@
 ## Completed Tasks Log
 
 _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
+
+- `[83.2]` `only_colors` parity on `dither()` (`853e8cd`)
 
 - `[83.1]` Graceful `BrokenPipeError` handling in the CLI (`1edc7b4`)
 
