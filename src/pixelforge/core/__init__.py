@@ -59,9 +59,12 @@ from pixelforge.core.semantics import derive_gameplay_semantics
 from pixelforge.core.surface import (
     DitherMask,
     DitherPattern,
+    EdgeDirection,
     IndexedSurface,
     MirrorSource,
     MirrorYSource,
+    RegionSpec,
+    Select,
 )
 from pixelforge.core.tilemap import (
     BLOB47_MASKS,
@@ -152,6 +155,7 @@ __all__ = [
     "BitmapGlyphMetrics",
     "DitherMask",
     "DitherPattern",
+    "EdgeDirection",
     "GameplaySemantics",
     "GridMode",
     "HitboxRect",
@@ -176,8 +180,10 @@ __all__ = [
     "PerspectiveMode",
     "Plane",
     "Point2D",
+    "RegionSpec",
     "ScatterMask",
     "SelOutSpec",
+    "Select",
     "SemanticGrid",
     "SemanticPoint",
     "SemanticZone",

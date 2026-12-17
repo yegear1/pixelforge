@@ -383,3 +383,55 @@ def test_surface_subtract_under_and_mirror_y() -> None:
     sym_b.put(1, 5, 9)
     sym_b.mirror_y("bottom")
     assert sym_b.get(1, 0) == 9
+
+
+def test_last_region_selectors_and_edge_filter_rim_light() -> None:
+    """Verify `last_bounds`, `last_mask`, `region='last'`, `edge_filter`, and `rim_light`."""
+    from pixelforge.core.surface import Select
+
+    surf = IndexedSurface(16, 16)
+    assert surf.last_bounds is None
+    assert surf.last_mask is None
+
+    # Draw first shape (untouched by region="last" after second shape)
+    surf.rect(1, 1, 4, 4, 1, fill=True)
+    assert surf.last_bounds == (1, 1, 4, 4)
+
+    # Draw second shape (circle) and verify last_mask tracks exact circle pixels
+    surf.circle(10, 10, 3, 2, fill=True)
+    assert surf.last_bounds == (7, 7, 7, 7)
+    mask = surf.last_mask
+    assert mask is not None
+    assert mask[10, 10]
+    assert not mask[7, 7]  # corner outside circle
+
+    # shade_volume with region=Select.LAST only shades the circle, not rect at (1, 1)
+    shaded = surf.shade_volume((10, 11, 12), region=Select.LAST)
+    assert shaded > 0
+    assert surf.get(2, 2) == 1
+
+    # dither with region="last" only dithers the circle
+    surf.rect(1, 1, 4, 4, 1, fill=True)
+    surf.rect(8, 8, 4, 4, 2, fill=True)
+    surf.dither(0, 0, 16, 16, 3, 4, pattern="checker", region="last")
+    assert surf.get(2, 2) == 1
+    assert surf.get(8, 8) in (3, 4)
+
+    # selective_outline with region="last" only outlines the second rect
+    surf2 = IndexedSurface(16, 16)
+    surf2.rect(1, 1, 3, 3, 1, fill=True)
+    surf2.rect(9, 9, 3, 3, 2, fill=True)
+    surf2.selective_outline(0, region="last")
+    assert surf2.get(0, 1) == TRANSPARENT_INDEX
+    assert surf2.get(8, 10) == 0
+
+    # directional edge_filter & rim_light with only_colors
+    surf3 = IndexedSurface(10, 10)
+    surf3.rect(2, 2, 4, 4, 1, fill=True)
+    surf3.rect(6, 2, 2, 4, 2, fill=True)
+    count = surf3.rim_light(9, direction="top_left", only_colors=(1,))
+    assert count > 0
+    assert surf3.get(2, 2) == 9  # top-left of color 1
+    assert surf3.get(6, 2) == 2  # color 2 untouched
+    assert surf3.edge_filter("right", 8, only_colors=(2,)) == 4
+    assert surf3.get(7, 3) == 8

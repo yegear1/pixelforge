@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from typing import Literal
 
 import numpy as np
+from numpy.typing import NDArray
 
 from pixelforge.core.font import draw_indexed_text, measure_bitmap_text
 from pixelforge.core.iso import (
@@ -23,9 +24,11 @@ from pixelforge.core.plane import IsoFace, Plane, Point2D
 from pixelforge.core.surface import (
     DitherMask,
     DitherPattern,
+    EdgeDirection,
     IndexedSurface,
     MirrorSource,
     MirrorYSource,
+    RegionSpec,
 )
 from pixelforge.core.surface_maps import Normal3D
 from pixelforge.core.types import (
@@ -77,6 +80,16 @@ class DrawingMixin:
     @property
     def surface(self) -> IndexedSurface:
         raise NotImplementedError
+
+    @property
+    def last_bounds(self) -> tuple[int, int, int, int] | None:
+        """Bounding box `(x, y, w, h)` of the last modified region on the active surface."""
+        return self.surface.last_bounds
+
+    @property
+    def last_mask(self) -> NDArray[np.bool_] | None:
+        """Full boolean mask of the last modified region on the active surface."""
+        return self.surface.last_mask
 
     def _next_rng(self) -> float:
         raise NotImplementedError
@@ -327,9 +340,21 @@ class DrawingMixin:
         pattern: DitherPattern = "bayer4",
         ratio: float = 0.5,
         mask: DitherMask = "all",
+        region: RegionSpec = "all",
     ) -> None:
         """Apply ordered Bayer 2x2/4x4 or checker dithering onto the active surface."""
-        self.surface.dither(x, y, w, h, color_a, color_b, pattern=pattern, ratio=ratio, mask=mask)
+        self.surface.dither(
+            x,
+            y,
+            w,
+            h,
+            color_a,
+            color_b,
+            pattern=pattern,
+            ratio=ratio,
+            mask=mask,
+            region=region,
+        )
 
     def spr(
         self,
@@ -445,6 +470,7 @@ class DrawingMixin:
         *,
         bounds: tuple[int, int, int, int] | None = None,
         ignore_colors: Sequence[int] | None = None,
+        region: RegionSpec = "all",
     ) -> None:
         """Outline outer alpha boundaries and optional interior material seams."""
         self.surface.selective_outline(
@@ -452,6 +478,7 @@ class DrawingMixin:
             inner_color,
             bounds=bounds,
             ignore_colors=ignore_colors,
+            region=region,
         )
 
     def edge_mask(
@@ -461,6 +488,42 @@ class DrawingMixin:
     ) -> None:
         """Recolor top/bottom exposed opaque edge pixels for bevels and rims."""
         self.surface.edge_mask(top_color, bottom_color)
+
+    def edge_filter(
+        self,
+        direction: EdgeDirection,
+        color: int,
+        *,
+        bounds: tuple[int, int, int, int] | None = None,
+        only_colors: Sequence[int] | None = None,
+        region: RegionSpec = "all",
+    ) -> int:
+        """Recolor exposed opaque edge pixels facing `direction` and return pixel count."""
+        return self.surface.edge_filter(
+            direction,
+            color,
+            bounds=bounds,
+            only_colors=only_colors,
+            region=region,
+        )
+
+    def rim_light(
+        self,
+        color: int,
+        *,
+        direction: EdgeDirection = "top_left",
+        bounds: tuple[int, int, int, int] | None = None,
+        only_colors: Sequence[int] | None = None,
+        region: RegionSpec = "all",
+    ) -> int:
+        """Apply a directional 1px rim highlight along exposed silhouette edges."""
+        return self.surface.rim_light(
+            color,
+            direction=direction,
+            bounds=bounds,
+            only_colors=only_colors,
+            region=region,
+        )
 
     def bevel_rect(
         self,
@@ -502,6 +565,7 @@ class DrawingMixin:
         dither: bool = False,
         preserve_outline: bool = True,
         outline_color: int | None = None,
+        region: RegionSpec = "all",
     ) -> int:
         """Directionally shade opaque pixels across `ramp` (dark-to-light) by `lighting_angle`."""
         resolved_ramp = self._resolve_pal_ramp(ramp)
@@ -515,6 +579,7 @@ class DrawingMixin:
             dither=dither,
             preserve_outline=preserve_outline,
             outline_color=resolved_outline,
+            region=region,
         )
 
     def text(
@@ -747,6 +812,7 @@ class DrawingMixin:
         mask: ScatterMask = "opaque",
         bounds: tuple[int, int, int, int] | None = None,
         only_colors: Sequence[int] | None = None,
+        region: RegionSpec = "all",
     ) -> int:
         """Deterministically place `count` pixels onto masked coordinates using `rng`."""
         if count <= 0:
@@ -781,6 +847,15 @@ class DrawingMixin:
             msg = f"Unsupported scatter mask: {mask!r}"
             raise ValueError(msg)
 
+        if region == "last":
+            last_full = surf.last_mask
+            if last_full is None:
+                return 0
+            eligible &= last_full[y0:y1, x0:x1]
+        elif region != "all":
+            msg = f"Unsupported region selector: {region!r}"
+            raise ValueError(msg)
+
         if only_colors is not None:
             allowed = np.isin(patch, np.array([int(c) for c in only_colors], dtype=np.uint8))
             eligible &= allowed
@@ -799,7 +874,10 @@ class DrawingMixin:
             indices[i], indices[j] = indices[j], indices[i]
             ry, rx = int(coords[indices[i], 0]), int(coords[indices[i], 1])
             color = palette_choices[int(self._next_rng() * len(palette_choices))]
-            surf.put(x0 + rx, y0 + ry, color)
+            px, py = x0 + rx, y0 + ry
+            surf.data[py, px] = color
+            if surf.maps is not None:
+                surf.maps.write_pixel(px, py, erase=(color == TRANSPARENT_INDEX))
         return picks
 
     def recolor(self, mapping: Mapping[str | int, str | int]) -> None:

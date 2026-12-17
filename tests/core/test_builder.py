@@ -461,3 +461,34 @@ def test_declarative_align_and_spatial_distributors() -> None:
     )
     iso_pts = a.polar_locations(16, 16, 8, 4, ry=4)
     assert iso_pts == ((24, 16), (16, 20), (8, 16), (16, 12))
+
+
+def test_builder_region_last_scatter_and_edge_filter() -> None:
+    """Verify `last_bounds`, `last_mask`, `scatter(..., region='last')`, and `rim_light`."""
+    from pixelforge.core.surface import Select
+
+    style = _make_test_style()
+    spec = AssetSpec(
+        id="region_select_test",
+        style_id="test-homelab",
+        width=16,
+        height=16,
+        perspective="side",
+        states=("idle",),
+    )
+    a = Asset(spec, style)
+    a.rect(1, 1, 4, 4, 1)
+    a.rect(8, 8, 5, 5, 2)
+    assert a.last_bounds == (8, 8, 5, 5)
+    assert a.last_mask is not None
+    assert a.last_mask[8, 8]
+    assert not a.last_mask[1, 1]
+
+    placed = a.scatter(10, 3, region=Select.LAST)
+    assert placed == 10
+    assert np.all(a.root_surface.data[1:5, 1:5] == 1)
+
+    lit = a.rim_light(4, direction="top", region="last")
+    assert lit == 5
+    assert a.get(10, 8) == 4
+    assert a.get(2, 1) == 1

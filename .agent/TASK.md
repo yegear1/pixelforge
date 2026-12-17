@@ -8,16 +8,17 @@
 
 ## Active Task
 
-### `[78.1]` Declarative Alignment (`align`) & Spatial Distributors (`locations`, `grid_locations`, `polar_locations`)
-- [ ] `src/pixelforge/core/types.py` & `_drawing_mixin.py`: `AlignMode` (`"min" | "center" | "max"`) on `rect`, `rounded_rect`, `bevel_rect`, `spr`, `text` (preserving current defaults when omitted).
-- [ ] `src/pixelforge/core/builder.py` & `plane.py`: deterministic `locations(*pts)`, `grid_locations(...)`, and `polar_locations(..., ry=...)` (with optional `ry=radius // 2` for `iso-2:1`).
-- [ ] Tests: `tests/core/test_builder.py`, `tests/core/test_plane.py`, `tests/core/test_surface.py`.
+### `[79.1]` Region & Edge Selectors (`last_mask` / `Select.LAST` & directional `edge_filter` / `rim_light`)
+- [ ] `src/pixelforge/core/surface.py`, `builder.py`, `_drawing_mixin.py`: track the last modified region (`last_bounds` / `last_mask`), support `region="last"` in `shade_volume`, `dither`, `scatter`, `selective_outline`, plus directional edge filtering (`top`, `bottom`, `left`, `right`, `top_left`) with `only_colors`.
+- [ ] Tests: `tests/core/test_surface.py`, `tests/core/test_builder.py`.
 
 ---
 
 ## Completed Tasks Log
 
 _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
+
+- `[78.1]` Declarative Alignment (`align`) & Spatial Distributors (`locations`, `grid_locations`, `polar_locations`) (`239f9eb`)
 
 - `[77.1]` Native Isometric Planes & Subplanes (`iso_plane`, `subplane`, `offset`, `mirror_u/v`) (`af40148`)
 
@@ -103,7 +104,6 @@ _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
 ## Backlog (Upcoming, in priority order)
 
 ### Track N — `build123d` Compositional Geometry & Assembly Parity
-- [ ] `[79.1]` Region & Edge Selectors (`last_mask` / `Select.LAST` & directional `edge_filter` / `rim_light`)
 - [ ] `[80.1]` Morphology (`dilate` / `erode`) & Discrete 2D `sweep` Along Curves
 - [ ] `[81.1]` Chained Mounts (`prop.anchor`) & Typed `Joint` Validation (`kind`/`dir`) in `.scene.py`
 - [ ] `[82.1]` Sync `inspect api`, Documentation & Pilot Verification
