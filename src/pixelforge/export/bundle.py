@@ -13,7 +13,7 @@ from typing import Literal, Protocol, runtime_checkable
 
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from pixelforge.core.builder import Asset, LayerSemanticSpan
 from pixelforge.core.font import format_bmfont_fnt
@@ -152,6 +152,7 @@ class ExportBundleOptions(BaseModel):
 
     variant: str | None = None
     scale: int = 1
+    preview_scale: int | None = Field(default=None, ge=1)
     emissive: bool | None = None
     lut: bool = False
     normals: bool = False
@@ -440,13 +441,23 @@ def _export_state_outputs(
                 scale=opts.scale,
             )
 
+        if opts.preview_scale is not None:
+            preview_png_name = f"{spec.id}_{state}@{opts.preview_scale}x.png"
+            preview_files[preview_png_name] = surface_to_png(
+                primary.surface,
+                style,
+                variant=opts.variant,
+                scale=opts.preview_scale,
+            )
+
         if opts.animate and spec.frames > 1:
+            anim_scale = opts.preview_scale if opts.preview_scale is not None else opts.scale
             rgba_seq = [
                 surface_to_rgba(
                     by_key[(state, f)].surface,
                     style,
                     variant=opts.variant,
-                    scale=opts.scale,
+                    scale=anim_scale,
                 )
                 for f in range(spec.frames)
             ]

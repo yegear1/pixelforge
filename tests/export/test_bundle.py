@@ -200,3 +200,35 @@ def test_export_bundle_propagates_illustration_kind(tmp_path: Path) -> None:
     manifest_path = write_export_bundle(bundle, tmp_path / "dist")
     parsed = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert parsed["concert_poster"]["kind"] == "illustration"
+
+
+def test_preview_scale_writes_scaled_previews_without_altering_1x_outputs(tmp_path: Path) -> None:
+    style = _make_style()
+    asset = _make_animated_asset()
+    baseline = export_asset_bundle(asset, style, ExportBundleOptions())
+    scaled_preview = export_asset_bundle(
+        asset,
+        style,
+        ExportBundleOptions(preview_scale=4, animate=True),
+    )
+
+    assert scaled_preview.manifest.width == 8
+    assert scaled_preview.manifest.height == 6
+    assert scaled_preview.manifest.sha256 == baseline.manifest.sha256
+    assert decode_png_to_rgba(scaled_preview.files["mini_server_healthy.png"]).shape == (6, 8, 4)
+
+    assert "mini_server_healthy@4x.png" in scaled_preview.preview_files
+    assert "mini_server_faulty@4x.png" in scaled_preview.preview_files
+    assert "mini_server_healthy.gif" in scaled_preview.preview_files
+    assert decode_png_to_rgba(scaled_preview.preview_files["mini_server_healthy@4x.png"]).shape == (
+        24,
+        32,
+        4,
+    )
+
+    out_dir = tmp_path / "dist"
+    previews_dir = tmp_path / ".pixelforge" / "previews"
+    write_export_bundle(scaled_preview, out_dir, previews_dir=previews_dir)
+    assert (previews_dir / "mini_server_healthy@4x.png").is_file()
+    assert (previews_dir / "mini_server_healthy.gif").is_file()
+    assert not (out_dir / "sprites" / "mini_server_healthy@4x.png").exists()

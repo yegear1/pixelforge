@@ -160,6 +160,10 @@ def _cmd_render(args: argparse.Namespace, settings: PixelforgeSettings) -> int:
     ) or indexed_ts_lazy
     ui_css = profile.ui_css if args.ui_css is None else bool(args.ui_css)
     ui_svelte = profile.ui_svelte if args.ui_svelte is None else bool(args.ui_svelte)
+    preview_scale = int(args.preview_scale) if args.preview_scale is not None else None
+    if preview_scale is not None and preview_scale < 1:
+        _err(f"Invalid --preview-scale {preview_scale}: must be >= 1")
+        return 2
     return render_once(
         root,
         asset_id=args.asset_id,
@@ -180,6 +184,7 @@ def _cmd_render(args: argparse.Namespace, settings: PixelforgeSettings) -> int:
         ui_svelte=ui_svelte,
         atlas=args.atlas if args.atlas is not None else profile.atlas,
         scale=int(args.scale if args.scale is not None else profile.scale),
+        preview_scale=preview_scale,
         variant=args.variant if args.variant is not None else profile.variant,
         pack_sheet=bool(args.pack_sheet),
         dir_filter=args.dir,
@@ -769,6 +774,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Emit Aseprite JSON and/or TexturePacker atlas metadata alongside sprites",
     )
     render_p.add_argument("--scale", type=int, default=None, help="Integer nearest-neighbor scale")
+    render_p.add_argument(
+        "--preview-scale",
+        type=int,
+        default=None,
+        help="Non-destructive integer scale for previews under .pixelforge/previews/",
+    )
     render_p.add_argument("--variant", default=None, help="Optional StylePack variant name")
     render_p.add_argument(
         "--pack-sheet",
