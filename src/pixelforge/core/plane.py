@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from contextlib import nullcontext
 from types import TracebackType
 from typing import Literal, Protocol, Self
@@ -11,7 +12,7 @@ from pixelforge.core.surface import (
     DitherMask,
     DitherPattern,
     IndexedSurface,
-    compute_dither_selection,
+    apply_dither_region,
 )
 from pixelforge.core.surface_maps import (
     NORMAL_FRONT_DOWN,
@@ -409,6 +410,7 @@ class Plane:
         pattern: DitherPattern = "bayer4",
         ratio: float = 0.5,
         mask: DitherMask = "opaque",
+        only_colors: Sequence[int] | None = None,
     ) -> None:
         """Apply ordered dithering clipped to the projected `(u, v, w, h)` quadrilateral."""
         corners = self._rect_corners(u, v, w, h)
@@ -424,25 +426,22 @@ class Plane:
         quad_mask_surf.polygon(shifted, 0, fill=True)
         in_quad = quad_mask_surf.data != TRANSPARENT_INDEX
 
-        region = self._surface.data[y0:y1, x0:x1]
-        active = in_quad & (region != TRANSPARENT_INDEX) if mask == "opaque" else in_quad
-        select_b = compute_dither_selection(x0, y0, x1, y1, pattern=pattern, ratio=ratio)
         maps = self._surface.maps
         with maps.normal_scope(self._normal) if maps is not None else nullcontext():
-            if color_b is not None:
-                mask_b = active & select_b
-                region[mask_b] = color_b
-                if maps is not None:
-                    maps.write_region_mask(
-                        x0, y0, x1, y1, mask_b, erase=(color_b == TRANSPARENT_INDEX)
-                    )
-            if color_a is not None:
-                mask_a = active & ~select_b
-                region[mask_a] = color_a
-                if maps is not None:
-                    maps.write_region_mask(
-                        x0, y0, x1, y1, mask_a, erase=(color_a == TRANSPARENT_INDEX)
-                    )
+            apply_dither_region(
+                self._surface,
+                x0,
+                y0,
+                x1,
+                y1,
+                color_a,
+                color_b,
+                pattern=pattern,
+                ratio=ratio,
+                mask=mask,
+                only_colors=only_colors,
+                base_mask=in_quad,
+            )
 
     def anchor(
         self,

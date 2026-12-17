@@ -91,6 +91,51 @@ def _normalize_index(color: int) -> int:
     return idx
 
 
+def only_colors_mask(patch: NDArray[np.uint8], only_colors: Sequence[int]) -> NDArray[np.bool_]:
+    """Return a boolean mask matching pixels in `patch` whose index is in `only_colors`."""
+    indices = np.array([_normalize_index(col) for col in only_colors], dtype=np.uint8)
+    return np.asarray(np.isin(patch, indices), dtype=bool)
+
+
+def apply_dither_region(
+    surface: IndexedSurface,
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    color_a: int | None,
+    color_b: int | None,
+    *,
+    pattern: DitherPattern = "bayer4",
+    ratio: float = 0.5,
+    mask: DitherMask = "all",
+    only_colors: Sequence[int] | None = None,
+    base_mask: NDArray[np.bool_] | None = None,
+) -> None:
+    """Apply ordered dithering over `[x0, x1) x [y0, y1)` with optional mask filters."""
+    ca = _normalize_index(color_a) if color_a is not None else None
+    cb = _normalize_index(color_b) if color_b is not None else None
+    patch = surface.data[y0:y1, x0:x1]
+    active = base_mask.copy() if base_mask is not None else np.ones_like(patch, dtype=bool)
+    if mask == "opaque":
+        active &= patch != TRANSPARENT_INDEX
+    if only_colors is not None:
+        active &= only_colors_mask(patch, only_colors)
+
+    select_b = compute_dither_selection(x0, y0, x1, y1, pattern=pattern, ratio=ratio)
+    maps = surface.maps
+    if cb is not None:
+        mask_b = active & select_b
+        patch[mask_b] = cb
+        if maps is not None:
+            maps.write_region_mask(x0, y0, x1, y1, mask_b, erase=(cb == TRANSPARENT_INDEX))
+    if ca is not None:
+        mask_a = active & ~select_b
+        patch[mask_a] = ca
+        if maps is not None:
+            maps.write_region_mask(x0, y0, x1, y1, mask_a, erase=(ca == TRANSPARENT_INDEX))
+
+
 def _round_point(point: tuple[int | float, int | float]) -> tuple[int, int]:
     return (round(point[0]), round(point[1]))
 
@@ -689,10 +734,9 @@ class IndexedSurface:
         ratio: float = 0.5,
         mask: DitherMask = "all",
         region: RegionSpec = "all",
+        only_colors: Sequence[int] | None = None,
     ) -> None:
         """Apply ordered Bayer 2x2/4x4 or checker dithering over a rectangular region."""
-        ca = _normalize_index(color_a) if color_a is not None else None
-        cb = _normalize_index(color_b) if color_b is not None else None
         ix, iy, iw, ih = int(x), int(y), int(w), int(h)
         if iw <= 0 or ih <= 0:
             return
@@ -704,35 +748,30 @@ class IndexedSurface:
         if x0 >= x1 or y0 >= y1:
             return
 
-        last_full: NDArray[np.bool_] | None = None
+        base_mask: NDArray[np.bool_] | None = None
         if region == "last":
             last_full = self.last_mask
             if last_full is None:
                 return
+            base_mask = last_full[y0:y1, x0:x1]
         elif region != "all":
             msg = f"Unsupported region selector: {region!r}"
             raise ValueError(msg)
 
-        select_b = compute_dither_selection(x0, y0, x1, y1, pattern=pattern, ratio=ratio)
-
-        patch = self.data[y0:y1, x0:x1]
-        active = (patch != TRANSPARENT_INDEX) if mask == "opaque" else np.ones_like(patch, bool)
-        if last_full is not None:
-            active &= last_full[y0:y1, x0:x1]
-        if cb is not None:
-            mask_b = active & select_b
-            patch[mask_b] = cb
-            if self._maps is not None:
-                self._maps.write_region_mask(
-                    x0, y0, x1, y1, mask_b, erase=(cb == TRANSPARENT_INDEX)
-                )
-        if ca is not None:
-            mask_a = active & ~select_b
-            patch[mask_a] = ca
-            if self._maps is not None:
-                self._maps.write_region_mask(
-                    x0, y0, x1, y1, mask_a, erase=(ca == TRANSPARENT_INDEX)
-                )
+        apply_dither_region(
+            self,
+            x0,
+            y0,
+            x1,
+            y1,
+            color_a,
+            color_b,
+            pattern=pattern,
+            ratio=ratio,
+            mask=mask,
+            only_colors=only_colors,
+            base_mask=base_mask,
+        )
 
     def spr(
         self,
@@ -1080,11 +1119,7 @@ class IndexedSurface:
             raise ValueError(msg)
 
         if only_colors is not None:
-            allowed = np.isin(
-                self.data,
-                np.array([_normalize_index(col) for col in only_colors], dtype=np.uint8),
-            )
-            edge_mask &= allowed
+            edge_mask &= only_colors_mask(self.data, only_colors)
 
         count = int(np.count_nonzero(edge_mask))
         if count == 0:
