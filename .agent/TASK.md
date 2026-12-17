@@ -8,15 +8,17 @@
 
 ## Active Task
 
-### `[79.1]` Region & Edge Selectors (`last_mask` / `Select.LAST` & directional `edge_filter` / `rim_light`)
-- [ ] `src/pixelforge/core/surface.py`, `builder.py`, `_drawing_mixin.py`: track the last modified region (`last_bounds` / `last_mask`), support `region="last"` in `shade_volume`, `dither`, `scatter`, `selective_outline`, plus directional edge filtering (`top`, `bottom`, `left`, `right`, `top_left`) with `only_colors`.
-- [ ] Tests: `tests/core/test_surface.py`, `tests/core/test_builder.py`.
+### `[80.1]` Morphology (`dilate` / `erode`) & Discrete 2D `sweep` Along Curves
+- [ ] `src/pixelforge/core/surface.py` & `_drawing_mixin.py`: `dilate(radius, color=...)`, `erode(radius)`, and `sweep(points, radius, color, *, shade=..., highlight=..., outline=...)` along polylines / discretized `bezier` paths with integer-grid determinism and `SurfaceMaps` propagation.
+- [ ] Tests: `tests/core/test_surface.py`, `tests/export/test_surface_maps.py`.
 
 ---
 
 ## Completed Tasks Log
 
 _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
+
+- `[79.1]` Region & Edge Selectors (`last_mask` / `Select.LAST` & directional `edge_filter` / `rim_light`) (`00580aa`)
 
 - `[78.1]` Declarative Alignment (`align`) & Spatial Distributors (`locations`, `grid_locations`, `polar_locations`) (`239f9eb`)
 
@@ -104,7 +106,6 @@ _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
 ## Backlog (Upcoming, in priority order)
 
 ### Track N — `build123d` Compositional Geometry & Assembly Parity
-- [ ] `[80.1]` Morphology (`dilate` / `erode`) & Discrete 2D `sweep` Along Curves
 - [ ] `[81.1]` Chained Mounts (`prop.anchor`) & Typed `Joint` Validation (`kind`/`dir`) in `.scene.py`
 - [ ] `[82.1]` Sync `inspect api`, Documentation & Pilot Verification
 

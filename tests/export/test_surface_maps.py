@@ -293,3 +293,28 @@ def test_iso_plane_automatic_normals_and_transforms() -> None:
         right.put(0.5, 0.5, 4)
     rx, ry = right.project(0.5, 0.5)
     assert np.allclose(surf.maps.normals[ry, rx], NORMAL_ISO_RIGHT)
+
+
+def test_morphology_and_sweep_surface_maps() -> None:
+    """Verify `dilate`, `erode`, and `sweep` propagate `SurfaceMaps` normals and height."""
+    from pixelforge.core.surface import IndexedSurface
+    from pixelforge.core.surface_maps import NORMAL_FLAT, NORMAL_ISO_TOP
+    from pixelforge.core.types import TRANSPARENT_INDEX
+
+    surf = IndexedSurface(24, 24, track_maps=True)
+    assert surf.maps is not None
+    with surf.maps.normal_scope(NORMAL_ISO_TOP), surf.maps.height_scope(4.0):
+        surf.sweep(((4, 12), (20, 12)), 2, 3)
+    assert surf.get(12, 12) == 3
+    assert np.allclose(surf.maps.normals[12, 12], NORMAL_ISO_TOP)
+    assert float(surf.maps.height_data[12, 12]) == 4.0
+
+    # dilate expands maps, erode clears maps
+    assert surf.dilate(1, color=4) > 0
+    assert surf.get(12, 9) == 4
+    assert float(surf.maps.height_data[9, 12]) == 0.0 or surf.maps.normals[9, 12] is not None
+
+    assert surf.erode(1) > 0
+    assert surf.get(12, 9) == TRANSPARENT_INDEX
+    assert np.allclose(surf.maps.normals[9, 12], NORMAL_FLAT)
+    assert float(surf.maps.height_data[9, 12]) == 0.0

@@ -315,6 +315,38 @@ class DrawingMixin:
         """Draw a filled or 1px-stroked capsule onto the active surface."""
         self.surface.capsule(x0, y0, x1, y1, radius, color, fill=fill)
 
+    def dilate(self, radius: int = 1, color: int | None = None) -> int:
+        """Morphologically expand opaque pixels by `radius` and return newly filled count."""
+        return self.surface.dilate(radius, color=color)
+
+    def erode(self, radius: int = 1) -> int:
+        """Morphologically shrink opaque pixels by `radius` and return cleared count."""
+        return self.surface.erode(radius)
+
+    def sweep(
+        self,
+        points: Sequence[Point2D],
+        radius: int,
+        color: int,
+        *,
+        bezier: bool = False,
+        steps: int | None = None,
+        shade: int | None = None,
+        highlight: int | None = None,
+        outline: int | None = None,
+    ) -> None:
+        """Sweep a circular cross-section of `radius` along a polyline or Bezier curve."""
+        self.surface.sweep(
+            points,
+            radius,
+            color,
+            bezier=bezier,
+            steps=steps,
+            shade=shade,
+            highlight=highlight,
+            outline=outline,
+        )
+
     def cleanup_jaggies(
         self,
         *,

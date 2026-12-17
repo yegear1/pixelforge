@@ -435,3 +435,38 @@ def test_last_region_selectors_and_edge_filter_rim_light() -> None:
     assert surf3.get(6, 2) == 2  # color 2 untouched
     assert surf3.edge_filter("right", 8, only_colors=(2,)) == 4
     assert surf3.get(7, 3) == 8
+
+
+def test_morphology_dilate_erode_and_sweep() -> None:
+    """Verify `dilate`, `erode`, and discrete 2D `sweep` along polylines and Bezier paths."""
+    surf = IndexedSurface(16, 16)
+    surf.rect(6, 6, 4, 4, 2, fill=True)
+    added = surf.dilate(1)
+    assert added == 16  # 4 edges * 4px (4-connected disk for r=1)
+    assert surf.get(5, 6) == 2
+    assert surf.get(5, 5) == TRANSPARENT_INDEX
+
+    # dilate with explicit color
+    added2 = surf.dilate(1, color=3)
+    assert added2 > 0
+    assert surf.get(5, 5) == 3
+
+    # erode shrinks back
+    removed = surf.erode(1)
+    assert removed > 0
+    assert surf.get(5, 5) == TRANSPARENT_INDEX
+
+    # sweep along polyline with shade, highlight, outline
+    tube = IndexedSurface(32, 24)
+    tube.sweep(((4, 12), (16, 12), (26, 8)), 2, 5, shade=6, highlight=7, outline=0)
+    assert tube.get(10, 12) == 5
+    assert tube.get(10, 10) == 7  # top highlight
+    assert tube.get(10, 14) == 6  # bottom shade
+    assert tube.get(10, 9) == 0  # outer outline
+
+    # sweep along Bezier curve
+    bz = IndexedSurface(32, 32)
+    bz.sweep(((4, 24), (16, 4), (28, 24)), 2, 4, bezier=True, steps=12)
+    assert bz.get(4, 24) == 4
+    assert bz.get(16, 14) == 4
+    assert bz.get(28, 24) == 4

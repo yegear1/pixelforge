@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
@@ -1352,26 +1353,7 @@ class IndexedSurface:
             )
             return
 
-        ctrl = [(float(p[0]), float(p[1])) for p in points]
-        if steps is None:
-            chord = sum(
-                math.hypot(ctrl[i + 1][0] - ctrl[i][0], ctrl[i + 1][1] - ctrl[i][1])
-                for i in range(n - 1)
-            )
-            n_steps = max(8, math.ceil(chord * 3.0))
-        else:
-            n_steps = max(1, int(steps))
-
-        sampled: list[tuple[int, int]] = []
-        for i in range(n_steps + 1):
-            t = i / n_steps
-            work = list(ctrl)
-            for k in range(1, n):
-                for j in range(n - k):
-                    x = work[j][0] + (work[j + 1][0] - work[j][0]) * t
-                    y = work[j][1] + (work[j + 1][1] - work[j][1]) * t
-                    work[j] = (x, y)
-            sampled.append((round(work[0][0]), round(work[0][1])))
+        sampled = _sample_bezier_points(points, steps=steps)
         self._draw_curve_points(sampled, c)
 
     def arc(
@@ -1520,6 +1502,154 @@ class IndexedSurface:
                         self._maps.write_pixel(px, py, erase=True)
                     removed += 1
         return removed
+
+    def dilate(self, radius: int = 1, color: int | None = None) -> int:
+        """Morphologically expand opaque pixels by `radius` and return newly filled count."""
+        r = int(radius)
+        if r <= 0:
+            return 0
+        snapshot = self.data.copy()
+        opaque = snapshot != TRANSPARENT_INDEX
+        if not np.any(opaque):
+            return 0
+
+        padded = np.pad(opaque, r, mode="constant", constant_values=False)
+        data_pad = np.pad(snapshot, r, mode="constant", constant_values=TRANSPARENT_INDEX)
+        h, w = self.height, self.width
+        expanded = np.zeros((h, w), dtype=bool)
+        best_dist = np.full((h, w), r * r + 1, dtype=np.int32)
+        nearest_color = snapshot.copy()
+        offsets = sorted(
+            (dy * dy + dx * dx, dy, dx)
+            for dy in range(-r, r + 1)
+            for dx in range(-r, r + 1)
+            if 0 < dy * dy + dx * dx <= r * r
+        )
+        for d2, dy, dx in offsets:
+            sy = r + dy
+            sx = r + dx
+            shifted_op = padded[sy : sy + h, sx : sx + w]
+            expanded |= shifted_op
+            if color is None:
+                take = (~opaque) & shifted_op & (d2 < best_dist)
+                if np.any(take):
+                    best_dist[take] = d2
+                    nearest_color[take] = data_pad[sy : sy + h, sx : sx + w][take]
+
+        added = expanded & (~opaque)
+        count = int(np.count_nonzero(added))
+        if count == 0:
+            return 0
+        if color is not None:
+            c = _normalize_index(color)
+            self.data[added] = c
+            if self._maps is not None:
+                self._maps.write_global_mask(added, erase=(c == TRANSPARENT_INDEX))
+        else:
+            self.data[added] = nearest_color[added]
+            if self._maps is not None:
+                self._maps.write_global_mask(added, erase=False)
+        return count
+
+    def erode(self, radius: int = 1) -> int:
+        """Morphologically shrink opaque pixels by `radius` and return cleared count."""
+        r = int(radius)
+        if r <= 0:
+            return 0
+        opaque = self.data != TRANSPARENT_INDEX
+        if not np.any(opaque):
+            return 0
+
+        h, w = self.height, self.width
+        padded = np.pad(opaque, r, mode="constant", constant_values=False)
+        surviving = opaque.copy()
+        for dy in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                if 0 < dy * dy + dx * dx <= r * r:
+                    surviving &= padded[r + dy : r + dy + h, r + dx : r + dx + w]
+
+        removed = opaque & (~surviving)
+        count = int(np.count_nonzero(removed))
+        if count == 0:
+            return 0
+        self.data[removed] = TRANSPARENT_INDEX
+        if self._maps is not None:
+            self._maps.write_global_mask(removed, erase=True)
+        return count
+
+    def sweep(
+        self,
+        points: Sequence[tuple[int | float, int | float]],
+        radius: int,
+        color: int,
+        *,
+        bezier: bool = False,
+        steps: int | None = None,
+        shade: int | None = None,
+        highlight: int | None = None,
+        outline: int | None = None,
+    ) -> None:
+        """Sweep a circular cross-section of `radius` along a polyline or Bezier curve."""
+        if not points or radius < 0:
+            return
+        c = _normalize_index(color)
+        c_shade = _normalize_index(shade) if shade is not None else None
+        c_hi = _normalize_index(highlight) if highlight is not None else None
+        c_out = _normalize_index(outline) if outline is not None else None
+
+        if bezier and len(points) >= 3:
+            path: list[tuple[int, int]] = _sample_bezier_points(points, steps=steps)
+        else:
+            path = [(round(p[0]), round(p[1])) for p in points]
+
+        tmp = IndexedSurface(self.width, self.height, track_maps=self.has_maps)
+        if self._maps is not None and tmp._maps is not None:
+            tmp._maps.active_normal = self._maps.active_normal
+            tmp._maps.active_height = self._maps.active_height
+            tmp._maps.height_plane = self._maps.height_plane
+
+        if len(path) == 1:
+            tmp.circle(path[0][0], path[0][1], radius, c, fill=True)
+        else:
+            for p0, p1 in itertools.pairwise(path):
+                tmp.capsule(p0[0], p0[1], p1[0], p1[1], radius, c, fill=True)
+
+        if c_hi is not None or c_shade is not None:
+            tmp.edge_mask(top_color=c_hi, bottom_color=c_shade)
+        if c_out is not None:
+            tmp.auto_outline(c_out)
+
+        self.blit_layer(tmp, 0, 0)
+
+
+def _sample_bezier_points(
+    points: Sequence[tuple[int | float, int | float]],
+    *,
+    steps: int | None = None,
+) -> list[tuple[int, int]]:
+    """Discretize a Bezier control polygon into integer `(x, y)` samples via de Casteljau."""
+    n = len(points)
+    ctrl = [(float(p[0]), float(p[1])) for p in points]
+    if steps is None:
+        chord = sum(
+            math.hypot(ctrl[i + 1][0] - ctrl[i][0], ctrl[i + 1][1] - ctrl[i][1])
+            for i in range(n - 1)
+        )
+        n_steps = max(8, math.ceil(chord * 3.0))
+    else:
+        n_steps = max(1, int(steps))
+
+    sampled: list[tuple[int, int]] = []
+    for i in range(n_steps + 1):
+        t = i / n_steps
+        work = list(ctrl)
+        for k in range(1, n):
+            for j in range(n - k):
+                x = work[j][0] + (work[j + 1][0] - work[j][0]) * t
+                y = work[j][1] + (work[j + 1][1] - work[j][1]) * t
+                work[j] = (x, y)
+        sampled.append((round(work[0][0]), round(work[0][1])))
+    return sampled
 
 
 def orphan_pixel_mask(surface: IndexedSurface) -> NDArray[np.bool_]:
