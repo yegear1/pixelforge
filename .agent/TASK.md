@@ -8,15 +8,17 @@
 
 ## Active Task
 
-### `[81.1]` Chained Mounts (`prop.anchor`) & Typed `Joint` Validation (`kind`/`dir`) in `.scene.py`
-- [ ] `src/pixelforge/export/scene_models.py`, `scene_compose.py`, `src/pixelforge/guard/scene_rules.py`: allow `SceneMountSpec.anchor` to reference anchors emitted by previously mounted props (e.g. `desk.mug_slot`) with topological ordering and cycle detection, plus optional/strict `kind` and `dir` compatibility checks (`strict_joints: bool` on `SceneSpec`).
-- [ ] Tests: `tests/export/test_scene.py`, `tests/guard/test_scene_rules.py`.
+_No active task queued. Track N (`[76.1]`–`[82.1]`) is complete._
 
 ---
 
 ## Completed Tasks Log
 
 _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
+
+- `[82.1]` Sync `inspect api`, Documentation & Pilot Verification (`1bc78ed`)
+
+- `[81.1]` Chained Mounts (`prop.anchor`) & Typed `Joint` Validation (`kind`/`dir`) in `.scene.py` (`cdb82a5`)
 
 - `[80.1]` Morphology (`dilate` / `erode`) & Discrete 2D `sweep` Along Curves (`11c909e`)
 
@@ -108,7 +110,7 @@ _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
 ## Backlog (Upcoming, in priority order)
 
 ### Track N — `build123d` Compositional Geometry & Assembly Parity
-- [ ] `[82.1]` Sync `inspect api`, Documentation & Pilot Verification
+_All Track N items promoted or completed._
 
 ### Track M — Cozy Isometric Dioramas, Curved Cutaways & Chibi Poses
 _All Track M items promoted or completed._
