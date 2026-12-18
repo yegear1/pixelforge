@@ -74,6 +74,16 @@ pixelforge render --emissive --lut --sheet --root /path/to/game-repo
 pixelforge watch --out static/sprites --serve --root /path/to/game-repo
 ```
 
+### Choosing a Creation Workflow
+
+| Use Case | Workflow | Command Pattern |
+| :--- | :--- | :--- |
+| Props, furniture, items, icons, tiles, animated sprites | **Procedural CAD** (`Layer`/`Plane`/`iso_box`/`spr`) | `pixelforge new asset <id> --kind iso-prop` → edit `.asset.py` → `check --strict-craft` |
+| Exploring 2–4 visual concepts before committing | **Multi-Candidate** (`assets/_candidates/`) | `pixelforge candidate new <group> --count 3` → `candidate sheet` → `candidate promote` |
+| Multi-prop rooms, dioramas & HUD layouts | **Scene / UI Composition** (`*.scene.py` / `*.ui.py`) | `pixelforge new scene <id>` / `new ui-kit <name>` → `pixelforge compose` |
+| Portraits, cutscenes & external pixel-art imports | **Hybrid Pixel-Snap** (`kind="illustration"`) | `pixelforge analyze-ref <img.png> --size 256x192 --resample auto --dither none --emit-spr --scaffold --kind illustration --out assets/` |
+| Photo/render retro VGA conversion or proportion guide | **Direct Reference** (`lanczos` + dither) | `pixelforge analyze-ref <photo.png> --size 256x192 --resample lanczos --smooth --dither floyd-steinberg --dither-strength 0.35 --emit-spr --scaffold --kind illustration` |
+
 ### Svelte 5 Integration
 
 - **Standard PNG + WebGL2 (`web-ui` profile):** Run `pixelforge render --profile web-ui --emissive --lut --ui-svelte` (or `pixelforge watch --out ../my-svelte-game/static/sprites`) to emit `manifest.json`, `manifest.d.ts`, `theme.generated.css` (`--pf-*` palette tokens, integer-scaled 9-slice border classes, cursor hotspots), and zero-dependency Svelte 5 runes primitives under `ui-svelte/`.

@@ -74,6 +74,16 @@ pixelforge render --emissive --lut --sheet --root /caminho/para/repo-jogo
 pixelforge watch --out static/sprites --serve --root /caminho/para/repo-jogo
 ```
 
+### Escolhendo o Fluxo de Criação
+
+| Caso de Uso | Fluxo | Padrão de Comando |
+| :--- | :--- | :--- |
+| Props, móveis, itens, ícones, tiles e sprites animados | **Procedural CAD** (`Layer`/`Plane`/`iso_box`/`spr`) | `pixelforge new asset <id> --kind iso-prop` → editar `.asset.py` → `check --strict-craft` |
+| Explorar 2–4 variações visuais antes de escolher | **Multi-Candidato** (`assets/_candidates/`) | `pixelforge candidate new <grupo> --count 3` → `candidate sheet` → `candidate promote` |
+| Salas com vários props, dioramas e HUDs | **Composição de Cena / UI** (`*.scene.py` / `*.ui.py`) | `pixelforge new scene <id>` / `new ui-kit <nome>` → `pixelforge compose` |
+| Retratos, cutscenes e importação de pixel-art externa/IA | **Híbrido Pixel-Snap** (`kind="illustration"`) | `pixelforge analyze-ref <img.png> --size 256x192 --resample auto --dither none --emit-spr --scaffold --kind illustration --out assets/` |
+| Conversão retrô VGA de foto ou guia de proporção | **Referência Direta** (`lanczos` + dither) | `pixelforge analyze-ref <foto.png> --size 256x192 --resample lanczos --smooth --dither floyd-steinberg --dither-strength 0.35 --emit-spr --scaffold --kind illustration` |
+
 ### Integração com Svelte 5
 
 - **Fluxo Padrão PNG + WebGL2 (perfil `web-ui`):** Execute `pixelforge render --profile web-ui --emissive --lut --ui-svelte` (ou `pixelforge watch --out ../my-svelte-game/static/sprites`) para emitir `manifest.json`, `manifest.d.ts`, `theme.generated.css` (tokens `--pf-*`, classes 9-slice com escala inteira e hotspots de cursor) e primitivas Svelte 5 runes sem dependências externas em `ui-svelte/`.
