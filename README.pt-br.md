@@ -74,6 +74,16 @@ pixelforge render --emissive --lut --sheet --root /caminho/para/repo-jogo
 pixelforge watch --out static/sprites --serve --root /caminho/para/repo-jogo
 ```
 
+### Escolhendo o Fluxo de Criação
+
+| Caso de Uso | Fluxo | Padrão de Comando |
+| :--- | :--- | :--- |
+| Props, móveis, itens, ícones, tiles e sprites animados | **Procedural CAD** (`Layer`/`Plane`/`iso_box`/`spr`) | `pixelforge new asset <id> --kind iso-prop` → editar `.asset.py` → `check --strict-craft` |
+| Explorar 2–4 variações visuais antes de escolher | **Multi-Candidato** (`assets/_candidates/`) | `pixelforge candidate new <grupo> --count 3` → `candidate sheet` → `candidate promote` |
+| Salas com vários props, dioramas e HUDs | **Composição de Cena / UI** (`*.scene.py` / `*.ui.py`) | `pixelforge new scene <id>` / `new ui-kit <nome>` → `pixelforge compose` |
+| Retratos, cutscenes e importação de pixel-art externa/IA | **Híbrido Pixel-Snap** (`kind="illustration"`) | `pixelforge analyze-ref <img.png> --size 256x192 --resample auto --dither none --emit-spr --scaffold --kind illustration --out assets/` |
+| Conversão retrô VGA de foto ou guia de proporção | **Referência Direta** (`lanczos` + dither) | `pixelforge analyze-ref <foto.png> --size 256x192 --resample lanczos --smooth --dither floyd-steinberg --dither-strength 0.35 --emit-spr --scaffold --kind illustration` |
+
 ### Integração com Svelte 5
 
 - **Fluxo Padrão PNG + WebGL2 (perfil `web-ui`):** Execute `pixelforge render --profile web-ui --emissive --lut --ui-svelte` (ou `pixelforge watch --out ../my-svelte-game/static/sprites`) para emitir `manifest.json`, `manifest.d.ts`, `theme.generated.css` (tokens `--pf-*`, classes 9-slice com escala inteira e hotspots de cursor) e primitivas Svelte 5 runes sem dependências externas em `ui-svelte/`.
@@ -89,7 +99,7 @@ pixelforge init [--style sweetie-16] [--force] [--root .]
 pixelforge new {asset|scene|style|ui-kit} <name> [--kind iso-prop|front-prop|character|tile-blob47|9slice|font] [--parent <asset_id>] [--from-preset <preset_id>] [--theme pixel_chamfer|rpg_wood|flat_crt|minimal_1bit] [--no-sheet] [--style <id>] [--out PATH] [--force] [--format llm|json|human] [--root .]
 
 # Compilação, hot-reload e validação
-pixelforge render [asset_id] [--profile <name>] [--out dist] [--sheet] [--layers] [--pack-sheet] [--dir <subdir>] [--pack <style_id>] [--ids <a,b>] [--animate] [--animate-format gif|apng] [--emissive|--no-emissive] [--lut] [--normals] [--height] [--indexed-ts] [--indexed-ts-lazy] [--ui-css|--no-ui-css] [--ui-svelte|--no-ui-svelte] [--atlas aseprite|texturepacker|all] [--scale 1] [--variant <name>] [--format llm|json|human] [--root .]
+pixelforge render [asset_id] [--profile <name>] [--out dist] [--sheet] [--layers] [--pack-sheet] [--dir <subdir>] [--pack <style_id>] [--ids <a,b>] [--animate] [--animate-format gif|apng] [--emissive|--no-emissive] [--lut] [--normals] [--height] [--indexed-ts] [--indexed-ts-lazy] [--ui-css|--no-ui-css] [--ui-svelte|--no-ui-svelte] [--atlas aseprite|texturepacker|all] [--scale 1] [--preview-scale N] [--variant <name>] [--format llm|json|human] [--root .]
 pixelforge watch [asset_id] [--profile <name>] [--out dist] [--sheet] [--emissive|--no-emissive] [--lut] [--normals] [--height] [--indexed-ts] [--indexed-ts-lazy] [--ui-css|--no-ui-css] [--ui-svelte|--no-ui-svelte] [--atlas aseprite|texturepacker|all] [--scale 1] [--variant <name>] [--interval 0.5] [--max-cycles N] [--serve] [--host 127.0.0.1] [--port 4173] [--format llm|json|human] [--root .]
 pixelforge check [asset_id] [--profile <name>] [--strict-orphans] [--strict-craft] [--sync-stubs] [--format llm|json|human] [--root .]
 
@@ -98,7 +108,7 @@ pixelforge compose <parent_id> --mount <prop_id>@<anchor>[:<prop_anchor>] [--sta
 pixelforge compose <ui_id_or_path> --hud [--viewport 320x200] [--backdrop <scene_id>] [--variant <name>] [--strict-bounds] [--scale 1] [--out PATH] [--sheet] [--format llm|json|human] [--root .]
 pixelforge diff <asset_id> [--base HEAD] [--out .pixelforge/diffs] [--scale 1] [--variant <name>] [--summary-md <path>] [--format llm|json|human] [--root .]
 pixelforge probe <asset_id> [--region x,y,w,h] [--state <name>] [--frame 0] [--layers] [--format llm|json|human] [--root .]
-pixelforge analyze-ref <image_path> [--style <id>] [--size 32x32] [--trim] [--emit-spr] [--include-emissive] [--scaffold [--id ASSET_ID] [--out PATH] [--force]] [--format llm|json|human] [--root .]
+pixelforge analyze-ref <image_path> [--style <id>] [--size 32x32] [--trim] [--resample auto|pixel-snap|lanczos] [--dither none|bayer4|floyd-steinberg] [--dither-strength F] [--smooth] [--emit-spr] [--include-emissive] [--scaffold [--kind sprite|illustration] [--id ASSET_ID] [--out PATH] [--force]] [--format llm|json|human] [--root .]
 pixelforge critic [asset_id] [--base HEAD] [--threshold 70] [--variant <name>] [--category character|iso_prop|scene|ui_tilemap|ui_hud] [--tier fast|dev] [--model <name>] [--summary-md <path>] [--format llm|json|human] [--root .]
 
 # Exploração multi-candidato em assets/_candidates/

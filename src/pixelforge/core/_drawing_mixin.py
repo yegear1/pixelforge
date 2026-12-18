@@ -29,6 +29,7 @@ from pixelforge.core.surface import (
     MirrorSource,
     MirrorYSource,
     RegionSpec,
+    only_colors_mask,
 )
 from pixelforge.core.surface_maps import Normal3D
 from pixelforge.core.types import (
@@ -373,6 +374,7 @@ class DrawingMixin:
         ratio: float = 0.5,
         mask: DitherMask = "all",
         region: RegionSpec = "all",
+        only_colors: Sequence[int] | None = None,
     ) -> None:
         """Apply ordered Bayer 2x2/4x4 or checker dithering onto the active surface."""
         self.surface.dither(
@@ -386,6 +388,7 @@ class DrawingMixin:
             ratio=ratio,
             mask=mask,
             region=region,
+            only_colors=only_colors,
         )
 
     def spr(
@@ -889,8 +892,7 @@ class DrawingMixin:
             raise ValueError(msg)
 
         if only_colors is not None:
-            allowed = np.isin(patch, np.array([int(c) for c in only_colors], dtype=np.uint8))
-            eligible &= allowed
+            eligible &= only_colors_mask(patch, only_colors)
 
         coords = np.argwhere(eligible)
         total = len(coords)

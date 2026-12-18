@@ -19,7 +19,19 @@ description: Author, guard-check, and visually refine deterministic code-drawn w
 
 ---
 
-## 2. Domain Routing Table
+## 2. Workflow Selection & Domain Routing
+
+Choose the authoring workflow that matches the asset before writing geometry:
+
+| Asset / Task Need | Workflow | Key Command / Entry |
+|---|---|---|
+| **Game props, furniture, items, icons, tiles, animated sprites (`16×16`–`64×64`)** | **Procedural 2-Phase** (Section 3) | `uv run pixelforge new asset <id> --kind ...` (`Layer`/`Plane`/`iso_box`/`spr`) |
+| **Exploring 2–4 silhouettes/styles before locking design** | **Multi-Candidate** (Section 6) | `uv run pixelforge candidate new <group> --count 3` → `sheet` → `promote` |
+| **Multi-prop rooms, dioramas & world portals** | **Declarative Scene** (`*.scene.py`) | `uv run pixelforge new scene <id>` → `compose <id> --mount ...` |
+| **Portraits, full-frame illustrations, cutscenes, or pixel-art AI/Aseprite imports** | **Hybrid Pixel-Snap** (Section 6.1) | `uv run pixelforge analyze-ref <img.png> --size 256x192 --resample auto --dither none --emit-spr --scaffold --kind illustration` |
+| **Continuous photo/render retro VGA conversion or proportion sketch** | **Direct Reference** (Section 6.1) | `uv run pixelforge analyze-ref <img.png> --size <WxH> --resample lanczos [--smooth --dither floyd-steinberg --dither-strength 0.35]` |
+
+> **Anti-pattern guard:** Do NOT hand-code complex organic portraits or dense full-frame scenes (`>= 120px`) out of dozens of guessed `ellipse`/`polygon` calls. Use the **Hybrid Pixel-Snap** workflow (`analyze-ref --resample pixel-snap --kind illustration`) and keep `a.put()` / `a.layer()` for emissive isolation and surgical polish.
 
 Load only the reference module matching the current asset domain (do not duplicate shared invariants):
 
@@ -44,7 +56,7 @@ Never jump straight to 1px surface greebles, dithering, or emissives. Author eve
 
 ### Phase 1 — Silhouette & Blockout Pass
 1. **Introspect First:** Run `uv run pixelforge inspect style <style_id>` (check `paint`, `emissive`, `bright`, `ramps`) and `uv run pixelforge inspect prefabs`.
-2. **Optional Reference Proportions:** If working from a reference image, run `uv run pixelforge analyze-ref <image_path> --style <style_id> --size <WxH> --trim --emit-spr` (never store reference images inside `assets/` or `styles/`).
+2. **Optional Reference Proportions:** If working from a reference image, run `uv run pixelforge analyze-ref <image_path> --style <style_id> --size <WxH> --trim --resample auto [--dither none|bayer4|floyd-steinberg] [--emit-spr]` (never store reference images inside `assets/` or `styles/`).
 3. **Massing Only:** Define `SPEC: AssetSpec` and draw ONLY primary silhouettes (`with a.layer(..., outline=P.INK):` wrapping `iso_box`, `Plane`, `ellipse`, `capsule`, `polygon`, or `spr`) using flat midtone fills + ground contact shadow + `a.anchor()` / `a.hitbox()`.
 4. **Verify 1× Readability Gate:**
    ```bash
@@ -250,6 +262,25 @@ When exploring multiple visual directions for an item, prop, or character before
    uv run pixelforge candidate promote <group> v1=iron_sword v3=flame_sword --dest weapons
    ```
    Promotion safely rewrites `SPEC.id`, runs `pixelforge check` on promoted outputs, and cleans up `assets/_candidates/<group>/` unless `--keep` is passed.
+
+### 6.1 Hybrid Reference & Full-Frame Illustration Workflow (`kind="illustration"`)
+
+For portraits, splash screens, or importing external pixel-art rasters (e.g., Aseprite exports or generative pixel-art images) into closed `StylePack` determinism:
+
+1. **Pixel-Snap & Scaffold (`--resample auto` / `pixel-snap`):**
+   ```bash
+   uv run pixelforge analyze-ref /tmp/ref_pixelart.png \
+     --style <style_id> --size 256x192 \
+     --resample auto --dither none \
+     --emit-spr --scaffold --kind illustration \
+     --id <asset_id> --out assets/illustrations/
+   ```
+   - `--resample auto` detects periodic pixel-grid boundaries (even at fractional scales like `1600×1199 → 256×192`) and snaps to cell centers (`pixel-snap`) with zero mixels; for continuous photos it falls back to `lanczos` (pair with `--smooth --dither floyd-steinberg --dither-strength 0.35` or `bayer4` for retro VGA conversion).
+   - `--kind illustration` sets `AssetSpec(kind="illustration")` so `check --strict-craft` allows 100% canvas coverage and organic clusters while still enforcing `bit-determinism`, `palette-closure`, `binary-alpha`, `valid-anchors`, and `emissive-bleed`.
+2. **Isolate Emissives & Verify:** Keep `emissive` tokens excluded during initial quantization (default), then selectively paint true emitters (`GLOW_*` / `LED_*`) in a dedicated surgical pass or `--include-emissive`, and verify with:
+   ```bash
+   uv run pixelforge check <asset_id> --strict-craft --strict-orphans && uv run pixelforge render <asset_id> --sheet --emissive
+   ```
 
 ---
 

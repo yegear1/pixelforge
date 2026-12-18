@@ -251,7 +251,7 @@ def compile_and_write_scene(
     write_export_bundle(
         bundle,
         out_dir,
-        previews_dir=previews_dir if animate else None,
+        previews_dir=previews_dir if (animate or options.preview_scale is not None) else None,
         update_manifest=update_manifest,
     )
     if sheet:
@@ -555,6 +555,8 @@ def _emit_render_summary(
     ui_svelte: bool = False,
     pack_sheet_path: Path | None = None,
     pack_metrics: PackConsistencyMetrics | None = None,
+    preview_scale: int | None = None,
+    previews_dir: Path | None = None,
     output_format: OutputFormat,
     out: OutputFn,
 ) -> None:
@@ -586,12 +588,17 @@ def _emit_render_summary(
         if pack_sheet_path is not None and pack_metrics is not None:
             payload["pack_sheet"] = str(pack_sheet_path)
             payload["pack_metrics"] = _pack_metrics_payload(pack_metrics)
+        if preview_scale is not None and previews_dir is not None:
+            payload["preview_scale"] = preview_scale
+            payload["previews_dir"] = str(previews_dir)
         out(json.dumps(payload, indent=2))
         return
 
     if output_format == "human":
         for entry in entries:
             out(f"rendered {entry.id} -> {out_dir}")
+        if preview_scale is not None and previews_dir is not None:
+            out(f"previews (scale={preview_scale}x) -> {previews_dir}")
         if pack_sheet_path is not None and pack_metrics is not None:
             out(f"pack_sheet {pack_sheet_path} ({pack_metrics.asset_count} assets)")
         return
@@ -617,9 +624,14 @@ def _emit_render_summary(
     ts_flag = " indexed_ts=true" if indexed_ts else ""
     css_flag = " ui_css=true" if ui_css else ""
     svelte_flag = " ui_svelte=true" if ui_svelte else ""
+    preview_flag = (
+        f" preview_scale={preview_scale} previews={previews_dir}"
+        if preview_scale is not None and previews_dir is not None
+        else ""
+    )
     out(
         f"summary rendered={len(entries)} out={out_dir} "
-        f"manifest={out_dir / 'manifest.json'}{ts_flag}{css_flag}{svelte_flag}"
+        f"manifest={out_dir / 'manifest.json'}{ts_flag}{css_flag}{svelte_flag}{preview_flag}"
     )
 
 
@@ -657,6 +669,7 @@ def render_once(
     ui_svelte: bool = False,
     atlas: AtlasFormat | None = None,
     scale: int,
+    preview_scale: int | None = None,
     variant: str | None,
     pack_sheet: bool = False,
     dir_filter: str | None = None,
@@ -683,9 +696,14 @@ def render_once(
     filtered = any(val is not None for val in (asset_id, resolved_dir, pack_filter, parsed_ids))
     pack_entries: list[PackSheetEntry] | None = [] if pack_sheet else None
 
+    if preview_scale is not None and preview_scale < 1:
+        err(f"Invalid --preview-scale {preview_scale}: must be >= 1")
+        return 1
+
     options = ExportBundleOptions(
         variant=variant,
         scale=scale,
+        preview_scale=preview_scale,
         emissive=emissive,
         lut=lut,
         normals=normals,
@@ -694,13 +712,14 @@ def render_once(
         animate_format=animate_format,
         atlas=atlas,
     )
+    emit_previews = animate or preview_scale is not None
     asset_result = _render_asset_targets(
         asset_files,
         styles,
         options,
         out_dir,
         sheets_dir,
-        previews_dir if animate else None,
+        previews_dir if emit_previews else None,
         asset_id=asset_id,
         filter_dir=resolved_dir,
         pack_filter=pack_filter,
@@ -778,6 +797,8 @@ def render_once(
         ui_svelte=ui_svelte,
         pack_sheet_path=pack_sheet_path,
         pack_metrics=pack_metrics,
+        preview_scale=preview_scale,
+        previews_dir=previews_dir if preview_scale is not None else None,
         output_format=output_format,
         out=out,
     )

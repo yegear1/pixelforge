@@ -492,3 +492,9 @@ def test_builder_region_last_scatter_and_edge_filter() -> None:
     assert lit == 5
     assert a.get(10, 8) == 4
     assert a.get(2, 1) == 1
+
+    # Asset.dither(..., only_colors=...) preserves other colors and transparent pixels
+    a.dither(0, 0, 16, 16, 5, 6, pattern="checker", only_colors=(1,))
+    assert {a.get(1, 1), a.get(2, 1)} == {5, 6}
+    assert a.get(0, 0) == 255
+    assert a.get(10, 8) == 4

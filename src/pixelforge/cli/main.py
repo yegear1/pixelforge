@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 
 from pixelforge import __version__
 from pixelforge.cli.candidate_cmd import (
@@ -60,7 +62,10 @@ from pixelforge.cli.settings import (
 from pixelforge.cli.ui_kit_cmd import emit_ui_kit_result, scaffold_new_ui_kit
 from pixelforge.cli.watch_cmd import watch_loop
 from pixelforge.core.prefabs.ui import UI_THEME_NAMES
+from pixelforge.core.types import AssetKind
 from pixelforge.export.analyze_ref import (
+    DitherMode,
+    ResampleMode,
     analyze_reference_image,
     emit_spr_snippet,
     parse_sketch_size,
@@ -159,6 +164,10 @@ def _cmd_render(args: argparse.Namespace, settings: PixelforgeSettings) -> int:
     ) or indexed_ts_lazy
     ui_css = profile.ui_css if args.ui_css is None else bool(args.ui_css)
     ui_svelte = profile.ui_svelte if args.ui_svelte is None else bool(args.ui_svelte)
+    preview_scale = int(args.preview_scale) if args.preview_scale is not None else None
+    if preview_scale is not None and preview_scale < 1:
+        _err(f"Invalid --preview-scale {preview_scale}: must be >= 1")
+        return 2
     return render_once(
         root,
         asset_id=args.asset_id,
@@ -179,6 +188,7 @@ def _cmd_render(args: argparse.Namespace, settings: PixelforgeSettings) -> int:
         ui_svelte=ui_svelte,
         atlas=args.atlas if args.atlas is not None else profile.atlas,
         scale=int(args.scale if args.scale is not None else profile.scale),
+        preview_scale=preview_scale,
         variant=args.variant if args.variant is not None else profile.variant,
         pack_sheet=bool(args.pack_sheet),
         dir_filter=args.dir,
@@ -307,6 +317,10 @@ def _cmd_analyze_ref(args: argparse.Namespace, settings: PixelforgeSettings) -> 
             size=size,
             trim=bool(args.trim),
             include_emissive=bool(args.include_emissive),
+            resample=cast(ResampleMode, str(args.resample)),
+            dither=cast(DitherMode, str(args.dither)),
+            dither_strength=args.dither_strength,
+            smooth=bool(args.smooth),
         )
     except (OSError, ValueError) as exc:
         _err(f"failed to analyze reference image {image_path}: {exc}")
@@ -324,6 +338,7 @@ def _cmd_analyze_ref(args: argparse.Namespace, settings: PixelforgeSettings) -> 
             styles[style_id],
             asset_id=asset_id,
             emit_spr=bool(args.emit_spr),
+            kind=cast(AssetKind, str(args.kind)),
         )
         if args.out is not None:
             raw_out = Path(str(args.out))
@@ -768,6 +783,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Emit Aseprite JSON and/or TexturePacker atlas metadata alongside sprites",
     )
     render_p.add_argument("--scale", type=int, default=None, help="Integer nearest-neighbor scale")
+    render_p.add_argument(
+        "--preview-scale",
+        type=int,
+        default=None,
+        help="Non-destructive integer scale for previews under .pixelforge/previews/",
+    )
     render_p.add_argument("--variant", default=None, help="Optional StylePack variant name")
     render_p.add_argument(
         "--pack-sheet",
@@ -948,9 +969,38 @@ def build_parser() -> argparse.ArgumentParser:
         help="Allow emissive-flagged palette tokens during quantization (excluded by default)",
     )
     analyze_p.add_argument(
+        "--resample",
+        choices=("auto", "pixel-snap", "lanczos"),
+        default="auto",
+        help="Resampling strategy: auto (detect pixel grid), pixel-snap (cell centers), or lanczos",
+    )
+    analyze_p.add_argument(
+        "--dither",
+        choices=("none", "bayer4", "floyd-steinberg"),
+        default="none",
+        help="Optional dithering mode during OKLab quantization (default: none)",
+    )
+    analyze_p.add_argument(
+        "--dither-strength",
+        type=float,
+        default=None,
+        help="Optional dithering strength in [0.0, 1.0] (default: mode-specific)",
+    )
+    analyze_p.add_argument(
+        "--smooth",
+        action="store_true",
+        help="Apply edge-preserving bilateral smoothing after resampling",
+    )
+    analyze_p.add_argument(
         "--scaffold",
         action="store_true",
         help="Generate an initial Layer/Plane/StylePack-tokenized .asset.py skeleton",
+    )
+    analyze_p.add_argument(
+        "--kind",
+        choices=("sprite", "illustration"),
+        default="sprite",
+        help="AssetSpec kind when --scaffold is set (default: sprite)",
     )
     analyze_p.add_argument(
         "--id", default=None, help="Asset ID for --scaffold (default: image stem)"
@@ -1057,7 +1107,7 @@ def build_parser() -> argparse.ArgumentParser:
     critic_p.add_argument("--variant", default=None, help="Optional StylePack variant name")
     critic_p.add_argument(
         "--category",
-        choices=("character", "iso_prop", "scene", "ui_tilemap", "ui_hud"),
+        choices=("character", "iso_prop", "illustration", "scene", "ui_tilemap", "ui_hud"),
         default=None,
         help="Optional critic rubric category override (default: auto-detect)",
     )
@@ -1333,8 +1383,27 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run the pixelforge CLI and return a process exit code."""
+def _silence_broken_stdout() -> None:
+    """Redirect broken stdout fd to devnull so interpreter-exit flush stays silent."""
+    try:
+        sys.stdout.flush()
+        return
+    except BrokenPipeError:
+        pass
+    try:
+        fd = sys.stdout.fileno()
+    except AttributeError, OSError, ValueError:
+        return
+    # INVARIANT: Redirect broken stdout fd to devnull so at-exit flush stays silent.
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(devnull, fd)
+    finally:
+        os.close(devnull)
+
+
+def _dispatch(argv: Sequence[str] | None = None) -> int:
+    """Parse CLI arguments and dispatch to the matching subcommand handler."""
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.command is None:
@@ -1379,6 +1448,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     parser.print_help()
     return 2
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the pixelforge CLI and return a process exit code."""
+    try:
+        rc = _dispatch(argv)
+        sys.stdout.flush()
+        return rc
+    except BrokenPipeError:
+        _silence_broken_stdout()
+        return 0
 
 
 if __name__ == "__main__":

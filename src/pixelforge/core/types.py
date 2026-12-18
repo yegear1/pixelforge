@@ -18,6 +18,7 @@ from pydantic import (
 TRANSPARENT_INDEX: Final[int] = 255
 MAX_PALETTE_INDEX: Final[int] = 254
 
+AssetKind = Literal["sprite", "illustration"]
 PerspectiveMode = Literal["front-2.5d", "iso-2:1", "top-down", "side"]
 LightingAngle = Literal["top-left", "top-right", "top"]
 AutotileMode = Literal["cardinal16", "blob47"]
@@ -374,6 +375,7 @@ class AssetSpec(BaseModel):
 
     id: str = Field(min_length=1)
     style_id: str = Field(min_length=1)
+    kind: AssetKind = "sprite"
     width: int = Field(gt=0)
     height: int = Field(gt=0)
     perspective: PerspectiveMode
@@ -397,6 +399,14 @@ class AssetSpec(BaseModel):
                 msg = f"AssetSpec {self.id!r} contains duplicate state {state!r}"
                 raise ValueError(msg)
             seen.add(state)
+        if self.kind == "illustration" and (
+            self.nine_slice is not None or self.tilemap is not None or self.font is not None
+        ):
+            msg = (
+                f"AssetSpec {self.id!r} with kind='illustration' cannot define "
+                "nine_slice, tilemap, or font"
+            )
+            raise ValueError(msg)
         if self.nine_slice is not None:
             if self.nine_slice.left + self.nine_slice.right > self.width:
                 msg = (

@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -1129,3 +1130,92 @@ def test_cli_watch_serve_updates_studio_state_and_stops(
         ev.get("event") == "serve" and ev.get("url") == "http://127.0.0.1:4322/"
         for ev in json_lines
     )
+
+
+def test_cli_broken_pipe_exits_zero_without_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify early pipe closure during long CLI output returns 0 cleanly."""
+
+    class _BrokenStdout:
+        def __init__(self) -> None:
+            self.writes = 0
+
+        def write(self, text: str) -> int:
+            self.writes += 1
+            if self.writes >= 3:
+                raise BrokenPipeError("pipe closed")
+            return len(text)
+
+        def flush(self) -> None:
+            return None
+
+    monkeypatch.setattr(sys, "stdout", _BrokenStdout())
+    assert main(["inspect", "api", "--format", "human"]) == 0
+
+
+def test_cli_subprocess_early_pipe_close_has_zero_exit_and_empty_stderr() -> None:
+    """Verify closing stdout pipe early in a real subprocess exits 0 with no stderr noise."""
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "pixelforge.cli.main", "inspect", "api", "--format", "human"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert proc.stdout is not None
+    assert proc.stderr is not None
+    first_line = proc.stdout.readline()
+    assert "Core Drawing API" in first_line
+    proc.stdout.close()
+    stderr = proc.stderr.read()
+    proc.stderr.close()
+    assert proc.wait(timeout=10) == 0
+    assert stderr == ""
+
+
+def test_cli_render_preview_scale_preserves_1x_outputs_and_manifest(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify `--preview-scale` writes scaled previews without altering 1x sprites or manifest."""
+    assert main(["init", "--root", str(tmp_path)]) == 0
+    assert main(["render", "--root", str(tmp_path), "--format", "json"]) == 0
+    capsys.readouterr()
+
+    out_dir = tmp_path / "dist"
+    baseline_manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    baseline_entry = baseline_manifest["example_crate"]
+    with Image.open(out_dir / "sprites" / "example_crate_idle.png") as img:
+        base_size = img.size
+
+    rc = main(["render", "--root", str(tmp_path), "--preview-scale", "3", "--format", "json"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["preview_scale"] == 3
+    assert payload["previews_dir"] == str(tmp_path / ".pixelforge" / "previews")
+
+    updated_manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    updated_entry = updated_manifest["example_crate"]
+    assert updated_entry["width"] == baseline_entry["width"]
+    assert updated_entry["height"] == baseline_entry["height"]
+    assert updated_entry["sha256"] == baseline_entry["sha256"]
+
+    with Image.open(out_dir / "sprites" / "example_crate_idle.png") as img:
+        assert img.size == base_size
+
+    preview_png = tmp_path / ".pixelforge" / "previews" / "example_crate_idle@3x.png"
+    assert preview_png.is_file()
+    with Image.open(preview_png) as preview_img:
+        assert preview_img.size == (base_size[0] * 3, base_size[1] * 3)
+
+
+def test_cli_render_rejects_invalid_preview_scale(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify `--preview-scale` < 1 exits cleanly with code 2."""
+    assert main(["init", "--root", str(tmp_path)]) == 0
+    capsys.readouterr()
+    rc = main(["render", "--root", str(tmp_path), "--preview-scale", "0"])
+    assert rc == 2
+    assert "--preview-scale" in capsys.readouterr().err

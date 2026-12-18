@@ -6,7 +6,7 @@ import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Final, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -14,12 +14,33 @@ from PIL import Image
 
 from pixelforge.core.palette import hex_to_rgb
 from pixelforge.core.palette_stub import palette_stub_class_name
-from pixelforge.core.types import TRANSPARENT_INDEX, PaletteColor, StylePack
+from pixelforge.core.types import TRANSPARENT_INDEX, AssetKind, PaletteColor, StylePack
+
+ResampleMode = Literal["auto", "pixel-snap", "lanczos"]
+DitherMode = Literal["none", "bayer4", "floyd-steinberg"]
 
 _ASCII_SYMBOLS = "#@%*=+:-~^!&?$0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 _TRANSPARENT_CHAR = "."
-_MAX_SKETCH_DIM = 128
+_MAX_SKETCH_DIM = 512
 _NON_IDENT_RE = re.compile(r"[^a-zA-Z0-9_]+")
+_GRID_BOUNDARY_RATIO: Final[float] = 1.5
+_DEFAULT_DITHER_STRENGTH: Final[dict[DitherMode, float]] = {
+    "none": 0.0,
+    "bayer4": 0.25,
+    "floyd-steinberg": 0.35,
+}
+_BAYER_4X4: Final[NDArray[np.float64]] = (
+    np.array(
+        [
+            [0, 8, 2, 10],
+            [12, 4, 14, 6],
+            [3, 11, 1, 9],
+            [15, 7, 13, 5],
+        ],
+        dtype=np.float64,
+    )
+    / 16.0
+) - 0.5
 
 
 @dataclass(frozen=True)
@@ -49,6 +70,8 @@ class ReferenceAnalysis:
     ascii_sketch: tuple[str, ...]
     opaque_bbox: tuple[int, int, int, int] | None = None
     trim_bbox: tuple[int, int, int, int] | None = None
+    resample_mode: str = "auto"
+    dither_mode: str = "none"
 
     def format_report(self) -> str:
         """Format the ephemeral analysis as human- and agent-readable text."""
@@ -59,7 +82,10 @@ class ReferenceAnalysis:
                 f"source: {self.source_width}x{self.source_height} "
                 f"(ratio {self.aspect_ratio:.4f}, {self.simplified_ratio})"
             ),
-            f"sketch: {self.target_width}x{self.target_height}",
+            (
+                f"sketch: {self.target_width}x{self.target_height} "
+                f"(resample={self.resample_mode}, dither={self.dither_mode})"
+            ),
         ]
         if self.trim_bbox is not None:
             lines.append(f"trim_bbox: {self.trim_bbox}")
@@ -130,11 +156,211 @@ def _srgb_to_oklab(rgb: NDArray[np.uint8]) -> NDArray[np.float64]:
     return np.stack((l_ok, a_ok, b_ok), axis=-1)
 
 
+def _resolve_candidates(
+    palette: tuple[PaletteColor, ...],
+    *,
+    include_emissive: bool,
+) -> tuple[PaletteColor, ...]:
+    if not palette:
+        msg = "StylePack palette must contain at least one color"
+        raise ValueError(msg)
+    candidates = tuple(c for c in palette if include_emissive or "emissive" not in c.flags)
+    return candidates if candidates else palette
+
+
+def _axis_boundary_and_center_indices(
+    src_len: int,
+    target_len: int,
+) -> tuple[NDArray[np.intp], NDArray[np.intp]]:
+    """Compute 1D boundary and cell-center diff indices along an axis."""
+    step = src_len / target_len
+    limit = src_len - 2
+    boundaries = np.array(
+        [max(0, min(limit, round(idx * step) - 1)) for idx in range(1, target_len)],
+        dtype=np.intp,
+    )
+    centers = np.array(
+        [max(0, min(limit, round((idx + 0.5) * step))) for idx in range(target_len)],
+        dtype=np.intp,
+    )
+    return boundaries, centers
+
+
+def _axis_cell_centers(src_len: int, target_len: int) -> NDArray[np.intp]:
+    """Compute integer sample coordinates at the center of each target cell."""
+    step = src_len / target_len
+    limit = src_len - 1
+    return np.array(
+        [max(0, min(limit, math.floor((idx + 0.5) * step))) for idx in range(target_len)],
+        dtype=np.intp,
+    )
+
+
+def _has_periodic_pixel_grid(
+    rgba: NDArray[np.uint8],
+    target_w: int,
+    target_h: int,
+) -> bool:
+    """Detect whether `rgba` contains upscaled pixel blocks matching `(target_w, target_h)`."""
+    work_h, work_w, _ = rgba.shape
+    if target_w < 2 or target_h < 2 or work_w < target_w * 2 or work_h < target_h * 2:
+        return False
+
+    arr = rgba.astype(np.float32)
+    dx = np.mean(np.abs(arr[:, 1:, :] - arr[:, :-1, :]), axis=(0, 2))
+    dy = np.mean(np.abs(arr[1:, :, :] - arr[:-1, :, :]), axis=(1, 2))
+
+    bx, cx = _axis_boundary_and_center_indices(work_w, target_w)
+    by, cy = _axis_boundary_and_center_indices(work_h, target_h)
+
+    center_x = float(np.mean(dx[cx]))
+    center_y = float(np.mean(dy[cy]))
+    if center_x <= 1e-6 and center_y <= 1e-6:
+        return True
+    ratio_x = float(np.mean(dx[bx])) / max(center_x, 1e-6)
+    ratio_y = float(np.mean(dy[by])) / max(center_y, 1e-6)
+    return ratio_x >= _GRID_BOUNDARY_RATIO and ratio_y >= _GRID_BOUNDARY_RATIO
+
+
+def _resample_rgba(
+    rgba_img: Image.Image,
+    target_w: int,
+    target_h: int,
+    *,
+    resample: ResampleMode,
+) -> tuple[NDArray[np.uint8], str]:
+    """Resample `rgba_img` to `(target_w, target_h)` using pixel-snap, Lanczos, or auto."""
+    if resample not in ("auto", "pixel-snap", "lanczos"):
+        msg = f"Invalid resample mode {resample!r}; expected 'auto', 'pixel-snap', or 'lanczos'"
+        raise ValueError(msg)
+
+    work_w, work_h = rgba_img.size
+    if work_w <= target_w and work_h <= target_h:
+        resized = rgba_img.resize((target_w, target_h), Image.Resampling.NEAREST)
+        return np.asarray(resized, dtype=np.uint8), "nearest"
+
+    rgba_arr = np.asarray(rgba_img, dtype=np.uint8)
+    use_pixel_snap = resample == "pixel-snap" or (
+        resample == "auto" and _has_periodic_pixel_grid(rgba_arr, target_w, target_h)
+    )
+    if use_pixel_snap:
+        xs = _axis_cell_centers(work_w, target_w)
+        ys = _axis_cell_centers(work_h, target_h)
+        return rgba_arr[np.ix_(ys, xs)].copy(), "pixel-snap"
+
+    resized = rgba_img.resize((target_w, target_h), Image.Resampling.LANCZOS)
+    return np.asarray(resized, dtype=np.uint8), "lanczos"
+
+
+def _bilateral_smooth_rgba(
+    rgba: NDArray[np.uint8],
+    *,
+    radius: int = 1,
+    sigma_s: float = 1.0,
+    sigma_c: float = 14.0,
+) -> NDArray[np.uint8]:
+    """Apply edge-preserving bilateral smoothing to RGB channels while keeping alpha untouched."""
+    rgb = rgba[:, :, :3].astype(np.float32)
+    h, w, _ = rgb.shape
+    padded = np.pad(rgb, ((radius, radius), (radius, radius), (0, 0)), mode="edge")
+    acc = np.zeros_like(rgb)
+    w_sum = np.zeros((h, w, 1), dtype=np.float32)
+    inv_2s2 = -0.5 / (sigma_s * sigma_s)
+    inv_2c2 = -0.5 / (sigma_c * sigma_c)
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            ws = math.exp((dx * dx + dy * dy) * inv_2s2)
+            neigh = padded[radius + dy : radius + dy + h, radius + dx : radius + dx + w]
+            diff = neigh - rgb
+            dc2 = np.sum(diff * diff, axis=2, keepdims=True)
+            wt = np.float32(ws) * np.exp(dc2 * np.float32(inv_2c2))
+            acc += neigh * wt
+            w_sum += wt
+
+    smoothed_rgb = np.clip(np.rint(acc / w_sum), 0, 255).astype(np.uint8)
+    out = rgba.copy()
+    out[:, :, :3] = smoothed_rgb
+    return out
+
+
+def _build_oklab_5bit_lut(
+    pal_indices: NDArray[np.uint8],
+    pal_lab: NDArray[np.float64],
+) -> NDArray[np.uint8]:
+    """Precompute a 32x32x32 sRGB->palette-index LUT in OKLab for fast error diffusion."""
+    levels = np.linspace(4, 252, 32, dtype=np.uint8)
+    grid = np.stack(np.meshgrid(levels, levels, levels, indexing="ij"), axis=-1).reshape(-1, 3)
+    grid_lab = _srgb_to_oklab(grid)
+    sq_dist = np.sum((grid_lab[:, None, :] - pal_lab[None, :, :]) ** 2, axis=2)
+    return pal_indices[np.argmin(sq_dist, axis=1)].reshape(32, 32, 32)
+
+
+def _quantize_floyd_steinberg(
+    rgba: NDArray[np.uint8],
+    opaque_mask: NDArray[np.bool_],
+    candidates: tuple[PaletteColor, ...],
+    pal_indices: NDArray[np.uint8],
+    pal_lab: NDArray[np.float64],
+    strength: float,
+) -> NDArray[np.uint8]:
+    """Run deterministic Floyd-Steinberg dithering against a 32^3 OKLab palette LUT."""
+    height, width, _ = rgba.shape
+    out = np.full((height, width), TRANSPARENT_INDEX, dtype=np.uint8)
+    lut = _build_oklab_5bit_lut(pal_indices, pal_lab).tolist()
+    rgb_by_idx: dict[int, tuple[float, float, float]] = {}
+    for color in candidates:
+        cr, cg, cb = hex_to_rgb(color.hex)
+        rgb_by_idx[color.index] = (float(cr), float(cg), float(cb))
+
+    work = rgba[:, :, :3].astype(np.float64).copy()
+    opaque_list = opaque_mask.tolist()
+    for y in range(height):
+        row_opaque = opaque_list[y]
+        for x in range(width):
+            if not row_opaque[x]:
+                continue
+            wr = float(work[y, x, 0])
+            wg = float(work[y, x, 1])
+            wb = float(work[y, x, 2])
+            qr = max(0, min(255, int(wr + 0.5))) >> 3
+            qg = max(0, min(255, int(wg + 0.5))) >> 3
+            qb = max(0, min(255, int(wb + 0.5))) >> 3
+            idx = int(lut[qr][qg][qb])
+            out[y, x] = idx
+            if strength <= 0.0:
+                continue
+            tr, tg, tb = rgb_by_idx[idx]
+            er = (wr - tr) * strength
+            eg = (wg - tg) * strength
+            eb = (wb - tb) * strength
+            if x + 1 < width and row_opaque[x + 1]:
+                work[y, x + 1, 0] += er * (7.0 / 16.0)
+                work[y, x + 1, 1] += eg * (7.0 / 16.0)
+                work[y, x + 1, 2] += eb * (7.0 / 16.0)
+            if y + 1 < height:
+                next_opaque = opaque_list[y + 1]
+                if x > 0 and next_opaque[x - 1]:
+                    work[y + 1, x - 1, 0] += er * (3.0 / 16.0)
+                    work[y + 1, x - 1, 1] += eg * (3.0 / 16.0)
+                    work[y + 1, x - 1, 2] += eb * (3.0 / 16.0)
+                if next_opaque[x]:
+                    work[y + 1, x, 0] += er * (5.0 / 16.0)
+                    work[y + 1, x, 1] += eg * (5.0 / 16.0)
+                    work[y + 1, x, 2] += eb * (5.0 / 16.0)
+                if x + 1 < width and next_opaque[x + 1]:
+                    work[y + 1, x + 1, 0] += er * (1.0 / 16.0)
+                    work[y + 1, x + 1, 1] += eg * (1.0 / 16.0)
+                    work[y + 1, x + 1, 2] += eb * (1.0 / 16.0)
+    return out
+
+
 def _quantize_to_style(
     rgba: NDArray[np.uint8],
     palette: tuple[PaletteColor, ...],
     *,
     include_emissive: bool = False,
+    dither: DitherMode = "none",
+    dither_strength: float = 0.0,
 ) -> NDArray[np.uint8]:
     """Map an `(H, W, 4)` RGBA array to `StylePack` palette indices (`255` = transparent)."""
     height, width, _ = rgba.shape
@@ -143,19 +369,28 @@ def _quantize_to_style(
     if not np.any(opaque_mask):
         return out
 
-    if not palette:
-        msg = "StylePack palette must contain at least one color"
-        raise ValueError(msg)
-
-    candidates = tuple(c for c in palette if include_emissive or "emissive" not in c.flags)
-    if not candidates:
-        candidates = palette
-
+    candidates = _resolve_candidates(palette, include_emissive=include_emissive)
     pal_indices = np.array([c.index for c in candidates], dtype=np.uint8)
     pal_rgb = np.array([hex_to_rgb(c.hex) for c in candidates], dtype=np.uint8)
     pal_lab = _srgb_to_oklab(pal_rgb)
 
-    opaque_lab = _srgb_to_oklab(rgba[opaque_mask, :3])
+    if dither == "floyd-steinberg" and dither_strength > 0.0:
+        return _quantize_floyd_steinberg(
+            rgba,
+            opaque_mask,
+            candidates,
+            pal_indices,
+            pal_lab,
+            dither_strength,
+        )
+
+    rgb_work = rgba[:, :, :3]
+    if dither == "bayer4" and dither_strength > 0.0:
+        bayer_tile = np.tile(_BAYER_4X4, (height // 4 + 1, width // 4 + 1))[:height, :width]
+        offset = bayer_tile[:, :, None] * (dither_strength * 48.0)
+        rgb_work = np.clip(rgb_work.astype(np.float64) + offset, 0, 255).astype(np.uint8)
+
+    opaque_lab = _srgb_to_oklab(rgb_work[opaque_mask])
     # INVARIANT: Standard Björn Ottosson OKLab perceptual color space with float64 arithmetic
     # ensures deterministic cross-platform quantization without mixels or emissive bleed.
     diffs = opaque_lab[:, None, :] - pal_lab[None, :, :]
@@ -177,54 +412,20 @@ def _trim_transparent_margins(
     return rgba_img.crop((x0, y0, x1 + 1, y1 + 1)), (x0, y0, x1, y1)
 
 
-def _downscale_and_quantize(
-    rgba_img: Image.Image,
-    palette: tuple[PaletteColor, ...],
-    target_size: tuple[int, int],
-    *,
-    include_emissive: bool = False,
-) -> NDArray[np.uint8]:
-    """Downscale/resample `rgba_img` preserving sharp edges and quantize in OKLab."""
-    target_w, target_h = target_size
-    work_w, work_h = rgba_img.size
-
-    if work_w <= target_w and work_h <= target_h:
-        resized = rgba_img.resize((target_w, target_h), Image.Resampling.NEAREST)
-        return _quantize_to_style(
-            np.asarray(resized, dtype=np.uint8),
-            palette,
-            include_emissive=include_emissive,
-        )
-
-    max_w, max_h = target_w * 4, target_h * 4
-    if work_w > max_w or work_h > max_h:
-        work_img = rgba_img.resize(
-            (min(work_w, max_w), min(work_h, max_h)),
-            Image.Resampling.NEAREST,
-        )
-        work_w, work_h = work_img.size
-    else:
-        work_img = rgba_img
-
-    work_grid = _quantize_to_style(
-        np.asarray(work_img, dtype=np.uint8),
-        palette,
-        include_emissive=include_emissive,
+def _resolve_dither_params(
+    dither: DitherMode,
+    dither_strength: float | None,
+) -> float:
+    if dither not in ("none", "bayer4", "floyd-steinberg"):
+        msg = f"Invalid dither mode {dither!r}; expected 'none', 'bayer4', or 'floyd-steinberg'"
+        raise ValueError(msg)
+    strength = (
+        _DEFAULT_DITHER_STRENGTH[dither] if dither_strength is None else float(dither_strength)
     )
-    out = np.full((target_h, target_w), TRANSPARENT_INDEX, dtype=np.uint8)
-    for ty in range(target_h):
-        y0 = (ty * work_h) // target_h
-        y1 = max(y0 + 1, ((ty + 1) * work_h) // target_h)
-        for tx in range(target_w):
-            x0 = (tx * work_w) // target_w
-            x1 = max(x0 + 1, ((tx + 1) * work_w) // target_w)
-            cell = work_grid[y0:y1, x0:x1]
-            opaque = cell[cell != TRANSPARENT_INDEX]
-            if opaque.size * 2 < cell.size:
-                continue
-            counts = np.bincount(opaque)
-            out[ty, tx] = int(np.argmax(counts))
-    return out
+    if not (0.0 <= strength <= 1.0):
+        msg = f"Invalid dither_strength {strength}; expected value in [0.0, 1.0]"
+        raise ValueError(msg)
+    return strength
 
 
 def analyze_reference_image(
@@ -234,10 +435,15 @@ def analyze_reference_image(
     *,
     trim: bool = False,
     include_emissive: bool = False,
+    resample: ResampleMode = "auto",
+    dither: DitherMode = "none",
+    dither_strength: float | None = None,
+    smooth: bool = False,
 ) -> ReferenceAnalysis:
     """Analyze a local reference image into proportions, palette histogram, and ASCII sketch."""
     target_w, target_h = size
     _validate_sketch_size(target_w, target_h)
+    resolved_strength = _resolve_dither_params(dither, dither_strength)
 
     rgba_img = _open_reference_image(path)
     src_w, src_h = rgba_img.size
@@ -255,11 +461,21 @@ def analyze_reference_image(
     simplified_ratio = f"{eff_w // divisor}:{eff_h // divisor}"
     aspect_ratio = round(eff_w / eff_h, 4)
 
-    index_grid = _downscale_and_quantize(
+    resampled_rgba, resample_used = _resample_rgba(
         work_img,
+        target_w,
+        target_h,
+        resample=resample,
+    )
+    if smooth:
+        resampled_rgba = _bilateral_smooth_rgba(resampled_rgba)
+
+    index_grid = _quantize_to_style(
+        resampled_rgba,
         style.palette,
-        (target_w, target_h),
         include_emissive=include_emissive,
+        dither=dither,
+        dither_strength=resolved_strength,
     )
 
     by_index = {c.index: c for c in style.palette}
@@ -312,6 +528,8 @@ def analyze_reference_image(
         ascii_sketch=sketch_rows,
         opaque_bbox=opaque_bbox,
         trim_bbox=trim_bbox,
+        resample_mode=resample_used,
+        dither_mode=dither,
     )
 
 
@@ -412,8 +630,12 @@ def scaffold_asset_from_analysis(
     *,
     asset_id: str,
     emit_spr: bool = False,
+    kind: AssetKind = "sprite",
 ) -> str:
     """Generate a `Layer`/`Plane`/`StylePack`-tokenized `.asset.py` skeleton from `analysis`."""
+    if kind not in ("sprite", "illustration"):
+        msg = f"Invalid asset kind {kind!r}; expected 'sprite' or 'illustration'"
+        raise ValueError(msg)
     norm_id = sanitize_asset_id(asset_id)
     palette_slug = style.id.replace("-", "_")
     palette_class = palette_stub_class_name(style.id)
@@ -434,6 +656,26 @@ def scaffold_asset_from_analysis(
     render_doc = (
         f'    """Render {norm_id} skeleton derived from reference ({analysis.simplified_ratio})."""'
     )
+    spec_lines: list[str] = [
+        "SPEC = AssetSpec(",
+        f'    id="{norm_id}",',
+        f'    style_id="{style.id}",',
+        f'    perspective="{style.perspective}",',
+        f"    width={analysis.target_width},",
+        f"    height={analysis.target_height},",
+        '    states=("idle",),',
+        "    frames=1,",
+        "    fps=4,",
+    ]
+    if kind == "illustration":
+        spec_lines.append('    kind="illustration",')
+    spec_lines.append(")")
+
+    layer_open = (
+        '    with a.layer("body"):'
+        if kind == "illustration" and emit_spr
+        else f'    with a.layer("body", outline=p.{outline_tok}):'
+    )
     body_lines: list[str] = [
         header,
         "",
@@ -446,23 +688,14 @@ def scaffold_asset_from_analysis(
         "if TYPE_CHECKING:",
         f"    from styles.{palette_slug}_palette import {palette_class}",
         "",
-        "SPEC = AssetSpec(",
-        f'    id="{norm_id}",',
-        f'    style_id="{style.id}",',
-        f'    perspective="{style.perspective}",',
-        f"    width={analysis.target_width},",
-        f"    height={analysis.target_height},",
-        '    states=("idle",),',
-        "    frames=1,",
-        "    fps=4,",
-        ")",
+        *spec_lines,
         "",
         "",
         f"def render(a: Asset[{palette_class}]) -> None:",
         render_doc,
         "    p = a.pal",
         f"    # Reference palette tokens: {token_summary}",
-        f'    with a.layer("body", outline=p.{outline_tok}):',
+        layer_open,
     ]
     if emit_spr:
         body_lines.append(emit_spr_snippet(analysis, indent="        "))

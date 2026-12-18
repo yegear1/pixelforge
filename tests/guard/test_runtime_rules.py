@@ -292,3 +292,34 @@ def test_layer_clip_and_organic_primitives_pass_runtime_guards() -> None:
 
     violations = check_asset_runtime(LoadedAsset(SPEC=spec, render=render_organic), style)
     assert not [v for v in violations if v.severity == "error"]
+
+
+def test_illustration_kind_exempts_orphans_and_overfilled_coverage() -> None:
+    """Full-bleed illustrations allow 100% coverage and intentional 1x1 dither/star pixels."""
+    style = _sample_style()
+    spec = AssetSpec(
+        id="full_bleed_portrait",
+        style_id="test-style",
+        kind="illustration",
+        perspective="front-2.5d",
+        width=16,
+        height=16,
+        states=("default",),
+    )
+
+    def render_illus(a: Asset) -> None:
+        a.rect(0, 0, 16, 16, 0)
+        # Isolated 1x1 highlight pixels (would trigger orphan-pixels on sprite)
+        a.put(3, 3, 1)
+        a.put(12, 12, 1)
+
+    violations = check_asset_runtime(
+        LoadedAsset(SPEC=spec, render=render_illus),
+        style,
+        strict_orphans=True,
+        strict_craft=True,
+    )
+    rules = {v.rule for v in violations}
+    assert "orphan-pixels" not in rules
+    assert "canvas-coverage" not in rules
+    assert not [v for v in violations if v.severity == "error"]

@@ -201,3 +201,28 @@ def test_plane_spatial_distributors() -> None:
     assert len(polar) == 4
     assert np.allclose(polar[0], (0.75, 0.5))
     assert np.allclose(polar[1], (0.5, 0.75))
+
+
+def test_plane_dither_only_colors() -> None:
+    """Verify `Plane.dither(..., only_colors=...)` only dithers matching color indices."""
+    surf = IndexedSurface(32, 32)
+
+    def emit(
+        name: str,
+        x: int,
+        y: int,
+        *,
+        kind: str | None = None,
+        dir: tuple[int, int] | None = None,
+    ) -> AnchorPoint:
+        return AnchorPoint(name=name, x=x, y=y, kind=kind, dir=dir)
+
+    with Plane(surf, p0=(2, 2), p1=(22, 2), p2=(2, 22), emit_anchor=emit) as p:
+        p.rect(0.0, 0.0, 0.5, 1.0, fill=1)
+        p.rect(0.5, 0.0, 0.5, 1.0, fill=2)
+        p.dither(0.0, 0.0, 1.0, 1.0, 3, 4, pattern="checker", only_colors=(1,))
+
+    # Left half (color 1) was dithered to {3, 4}; right half (color 2) stayed intact
+    assert {surf.get(4, 4), surf.get(5, 4)} == {3, 4}
+    assert surf.get(16, 10) == 2
+    assert surf.get(0, 0) == TRANSPARENT_INDEX

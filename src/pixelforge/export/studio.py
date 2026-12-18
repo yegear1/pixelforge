@@ -91,6 +91,7 @@ def _manifest_to_asset_spec(manifest: ExportedAssetManifestEntry) -> AssetSpec:
     return AssetSpec(
         id=manifest.id,
         style_id=manifest.styleId,
+        kind=manifest.kind,
         perspective=cast(PerspectiveMode, manifest.perspective),
         width=manifest.width,
         height=manifest.height,

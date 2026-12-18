@@ -11,6 +11,7 @@ from pixelforge.core.types import (
     AnchorPoint,
     AssetSpec,
     HitboxRect,
+    NineSliceMargins,
     PaletteColor,
     StylePack,
 )
@@ -183,4 +184,36 @@ def test_asset_spec_frame_events_validation() -> None:
             states=("walk",),
             frames=2,
             frame_events={"walk": {0: ("   ",)}},
+        )
+
+
+def test_asset_spec_kind_contract() -> None:
+    sprite_spec = AssetSpec(
+        id="crate",
+        style_id="test",
+        width=16,
+        height=16,
+        perspective="iso-2:1",
+    )
+    assert sprite_spec.kind == "sprite"
+
+    illus_spec = AssetSpec(
+        id="concert_portrait",
+        style_id="test",
+        kind="illustration",
+        width=128,
+        height=128,
+        perspective="front-2.5d",
+    )
+    assert illus_spec.kind == "illustration"
+
+    with pytest.raises(ValidationError, match="kind='illustration'"):
+        AssetSpec(
+            id="bad_illus_9slice",
+            style_id="test",
+            kind="illustration",
+            width=16,
+            height=16,
+            perspective="front-2.5d",
+            nine_slice=NineSliceMargins(left=2, right=2, top=2, bottom=2),
         )

@@ -37,7 +37,10 @@ from pixelforge.cli.settings import (
     load_pixelforge_settings,
     resolve_project_style_id,
 )
+from pixelforge.core.types import AssetKind
 from pixelforge.export.analyze_ref import (
+    DitherMode,
+    ResampleMode,
     analyze_reference_image,
     emit_spr_snippet,
     sanitize_asset_id,
@@ -435,7 +438,12 @@ def _register_diagnostic_tools(server: MCPServer, base_root: Path) -> None:
         trim: bool = False,
         emit_spr: bool = False,
         include_emissive: bool = False,
+        resample: ResampleMode = "auto",
+        dither: DitherMode = "none",
+        dither_strength: float | None = None,
+        smooth: bool = False,
         scaffold: bool = False,
+        kind: AssetKind = "sprite",
         asset_id: str | None = None,
         root: str | None = None,
     ) -> CallToolResult:
@@ -461,6 +469,10 @@ def _register_diagnostic_tools(server: MCPServer, base_root: Path) -> None:
                 size=(width, height),
                 trim=trim,
                 include_emissive=include_emissive,
+                resample=resample,
+                dither=dither,
+                dither_strength=dither_strength,
+                smooth=smooth,
             )
         except (OSError, ValueError) as exc:
             err(f"failed to analyze reference image {resolved_img}: {exc}")
@@ -477,6 +489,7 @@ def _register_diagnostic_tools(server: MCPServer, base_root: Path) -> None:
                 styles[resolved_style_id],
                 asset_id=resolved_asset_id,
                 emit_spr=emit_spr,
+                kind=kind,
             )
         emit_reference_analysis(
             analysis,

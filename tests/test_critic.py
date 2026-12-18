@@ -160,6 +160,11 @@ def test_infer_critic_category_handles_all_categories() -> None:
         == "ui_tilemap"
     )
 
+    illus_spec = base_spec.model_copy(
+        update={"id": "concert_selfie", "kind": "illustration", "perspective": "front-2.5d"}
+    )
+    assert infer_critic_category(illus_spec) == "illustration"
+
 
 def test_parse_critic_response_handles_fenced_json_and_threshold() -> None:
     raw = {

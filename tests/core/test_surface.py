@@ -115,6 +115,20 @@ def test_dither_patterns_and_masks() -> None:
     assert surf.get(0, 0) == TRANSPARENT_INDEX
     assert {surf.get(1, 1), surf.get(2, 1)} == {1, 2}
 
+    # only_colors restricts dithering to matching pixel values even with mask="all"
+    surf.clear()
+    surf.rect(0, 0, 4, 4, 1, fill=True)
+    surf.rect(4, 0, 4, 4, 2, fill=True)
+    surf.dither(0, 0, 8, 8, 3, 4, pattern="checker", ratio=0.5, only_colors=(1,))
+    assert {surf.get(0, 0), surf.get(1, 0)} == {3, 4}
+    assert np.all(surf.data[0:4, 4:8] == 2)
+    assert np.all(surf.data[4:8, 0:8] == TRANSPARENT_INDEX)
+
+    # Empty only_colors is a clean no-op
+    before = surf.data.copy()
+    surf.dither(0, 0, 8, 8, 5, 6, only_colors=())
+    assert np.array_equal(surf.data, before)
+
 
 def test_spr_blit_mirror_flip_outline_sel_out_and_edge_mask() -> None:
     """Verify ASCII sprites, layer blits, symmetry transforms, and outline passes."""

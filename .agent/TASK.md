@@ -8,13 +8,27 @@
 
 ## Active Task
 
-_No active task queued. Track N (`[76.1]`–`[82.1]`) is complete._
+_None currently queued._
+
+---
+
+## Backlog (Queued)
+
+_None currently queued._
 
 ---
 
 ## Completed Tasks Log
 
 _Archived under `v0.2.0` and `v0.3.0` in [`.agent/ARCHIVE.md`](ARCHIVE.md)._
+
+- `[83.4]` Non-destructive `--preview-scale` flag in `pixelforge render` (`eb11d4e`)
+
+- `[83.3]` First-class `kind="illustration"` contract in `AssetSpec` (+ ADR) (`6a5ffa2`)
+
+- `[83.2]` `only_colors` parity on `dither()` (`853e8cd`)
+
+- `[83.1]` Graceful `BrokenPipeError` handling in the CLI (`1edc7b4`)
 
 - `[82.1]` Sync `inspect api`, Documentation & Pilot Verification (`1bc78ed`)
 

@@ -19,7 +19,14 @@ from pixelforge.core.types import AssetSpec
 from pixelforge.export.bundle import LoadedAsset
 
 _ALLOWED_VIRTUAL_MODEL: Final[str] = "fast"
-CriticCategory = Literal["character", "iso_prop", "scene", "ui_tilemap", "ui_hud"]
+CriticCategory = Literal[
+    "character",
+    "iso_prop",
+    "illustration",
+    "scene",
+    "ui_tilemap",
+    "ui_hud",
+]
 CriticKind = Literal["asset", "scene", "ui_hud"]
 CriticTier = Literal["fast", "dev"]
 _CODE_FENCE_RE: Final[re.Pattern[str]] = re.compile(
@@ -104,6 +111,12 @@ _CATEGORY_GUIDANCE: Final[dict[CriticCategory, str]] = {
         "backdrops; (3) pixel-grid alignment, integer 9-slice corner/border integrity, and zero "
         "unintended clipping or element overlap; and (4) HUD-to-gameplay ratio ensuring the "
         "gameplay viewport remains clear and unobstructed."
+    ),
+    "illustration": (
+        "Category focus (illustration): Evaluate the full-bleed pixel illustration or portrait "
+        "for 1x compositional readability, figure-ground separation, expressive silhouette and "
+        "facial/subject proportions, intentional dithering and cluster discipline, atmospheric "
+        "lighting/focal glow hierarchy, and palette harmony without banding or muddy noise."
     ),
 }
 
@@ -306,6 +319,8 @@ def infer_critic_category(
         return "ui_hud"
     if kind == "scene":
         return "scene"
+    if spec.kind == "illustration":
+        return "illustration"
     if spec.tilemap is not None or spec.nine_slice is not None or spec.font is not None:
         return "ui_tilemap"
 
